@@ -79,17 +79,14 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
 .pp-a{display:flex;gap:6px;margin-top:10px}
 .pp-a button,.pp-a a{flex:1;height:36px;border-radius:9px;border:1px solid var(--line);background:transparent;color:var(--ink)!important;font-size:13px;cursor:pointer;display:grid;place-items:center;text-decoration:none}
 #drawbtn{position:absolute;top:12px;right:12px;z-index:600;height:44px;padding:0 16px;border-radius:99px;border:0;background:var(--accent);color:#14101c;font-weight:700;font-size:14px;box-shadow:0 4px 14px #0009;cursor:pointer;display:flex;align-items:center;gap:6px}
-#drawhint{position:absolute;top:12px;left:12px;right:12px;z-index:600;padding:10px 14px;border-radius:14px;background:#14101cee;border:1px solid var(--accent);font-size:14px;display:flex;align-items:center;gap:10px}
-#drawhint span{flex:1}
-#drawhint button,#boxbar .x{height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:transparent;cursor:pointer;font-size:14px}
+#drawhint{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:600;padding:4px 4px 4px 14px;border-radius:99px;background:#14101cee;border:1px solid var(--accent);font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px;white-space:nowrap}
+#drawhint button,#boxbar .x{width:32px;height:32px;padding:0;border-radius:50%;border:0;background:var(--line);cursor:pointer;font-size:16px;line-height:1;display:grid;place-items:center}
 #map.drawing{cursor:crosshair;touch-action:none}
-#boxbar{position:absolute;left:12px;right:12px;top:12px;z-index:600;background:var(--card);border:1px solid var(--accent);border-radius:16px;padding:12px;box-shadow:0 6px 20px #000a}
-#boxbar .lbl{font-size:13px;color:var(--mute);margin-bottom:8px}
-#boxbar .seg{display:flex;gap:6px;margin-bottom:10px}
-#boxbar .seg button{flex:1;height:38px;border-radius:10px;border:1px solid var(--line);background:transparent;cursor:pointer;font-size:14px}
+#boxbar{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:600;background:#14101cee;border:1px solid var(--accent);border-radius:99px;padding:4px;display:flex;align-items:center;gap:4px;box-shadow:0 4px 14px #0009;max-width:calc(100% - 20px)}
+#boxbar .seg{display:flex;gap:2px;background:var(--line);border-radius:99px;padding:2px}
+#boxbar .seg button{width:34px;height:30px;border-radius:99px;border:0;background:transparent;cursor:pointer;font-size:13px;color:var(--mute)}
 #boxbar .seg button.on{background:var(--ink);color:var(--bg);font-weight:700}
-#boxbar .go{display:flex;gap:8px}
-#boxbar .go .run{flex:1;height:44px;border-radius:12px;border:0;background:var(--accent);color:#14101c;font-weight:700;font-size:15px;cursor:pointer}
+#boxbar .run{height:34px;padding:0 14px;border-radius:99px;border:0;background:var(--accent);color:#14101c;font-weight:700;font-size:14px;cursor:pointer;white-space:nowrap}
 #maploading{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:500;padding:9px 16px;border-radius:99px;background:#14101cee;border:1px solid var(--line);font-size:13px;white-space:nowrap}
 #top{position:absolute;left:0;right:0;bottom:0;z-index:500;padding:10px 0 12px;background:linear-gradient(transparent,#14101cf2 30%)}
 #top h2{margin:0 16px 6px;font-size:13px;font-weight:600;color:var(--mute)}
@@ -103,11 +100,10 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
 <section class="view on" id="v-map">
   <div id="map"></div>
   <button id="drawbtn" type="button"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="4 3"/></svg>Draw area</button>
-  <div id="drawhint" hidden><span>Drag a box over the area you want to check</span><button type="button" id="drawcancel">Cancel</button></div>
+  <div id="drawhint" hidden><span>Draw box</span><button type="button" id="drawcancel" aria-label="Cancel">✕</button></div>
   <div id="boxbar" hidden>
-    <div class="lbl">How many places to check in this box?</div>
-    <div class="seg" id="maxseg"><button data-max="10">10</button><button data-max="20" class="on">20</button><button data-max="40">40</button></div>
-    <div class="go"><button class="run" id="boxgo" type="button">Search</button><button class="x" id="boxx" type="button">Cancel</button></div>
+    <div class="seg" id="maxseg" aria-label="Places to check"><button data-max="10">10</button><button data-max="20" class="on">20</button><button data-max="40">40</button></div>
+    <button class="run" id="boxgo" type="button">Search</button><button class="x" id="boxx" type="button" aria-label="Cancel">✕</button>
   </div>
   <div id="maploading" hidden>Getting live readings…</div>
   <div id="top" hidden><h2>Busiest right now</h2><div class="strip" id="strip"></div></div>
@@ -140,7 +136,16 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
 .empty strong{display:block;color:var(--ink);font-size:18px;margin-bottom:6px}
 </style>
 <section class="view scrollv" id="v-list"><div class="inner"><div class="status" id="status"></div><div id="list"></div></div></section>
-<section class="view scrollv" id="v-favs"><div class="inner"><div class="status" id="fstatus"></div><div id="flist"></div></div></section>
+<style>
+.favbar{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.favbar .status{flex:1;margin:0}
+#favall{flex:none;height:44px;padding:0 16px;border-radius:12px;border:0;background:var(--accent);color:#14101c;font-weight:700;font-size:14px;cursor:pointer;display:flex;align-items:center;gap:6px}
+#favall:disabled{opacity:.55;cursor:default}
+</style>
+<section class="view scrollv" id="v-favs"><div class="inner">
+  <div class="favbar"><div class="status" id="fstatus"></div>
+    <button id="favall" type="button" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span>Update all</span></button></div>
+  <div id="flist"></div></div></section>
 
 <!-- SETTINGS -->
 <style>
@@ -370,6 +375,7 @@ function renderFavs() {
   $('#flist').innerHTML = items.length ? sorted(items).map(card).join('')
     : `<div class="empty"><strong>No favorites yet</strong>Tap the star on any place. Every time you open the app, your favorites update with Google’s live busyness.</div>`;
   const n = Object.keys(favs).length;
+  $('#favall').hidden = !n;
   $('#fstatus').textContent = n ? `${n} favorite${n > 1 ? 's' : ''} · live from Google Maps${favsUpdated ? ' · updated ' + clock(favsUpdated) : ''}` : '';
   const hot = Object.values(favs).filter((v) => (live[v.id]?.live ?? 0) >= 70).length;
   $('#fbadge').hidden = !hot; $('#fbadge').textContent = hot;
@@ -474,7 +480,7 @@ mapEl.addEventListener('pointerup', (e) => {
 function terms() { return filter === 'BAR' ? ['bars'] : filter === 'RESTAURANT' ? ['restaurants'] : ['bars', 'restaurants']; }
 function updateBoxBtn() {
   const cents = Math.max(1, Math.round(boxMax * 0.35));
-  $('#boxgo').textContent = `Search up to ${boxMax} ${filter === 'BAR' ? 'bars' : filter === 'RESTAURANT' ? 'restaurants' : 'places'} · about ${cents}¢`;
+  $('#boxgo').textContent = `Search · ${cents}¢`;
 }
 $('#maxseg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-max]'); if (!b) return;
@@ -531,14 +537,18 @@ async function fetchLive(ids, force) {
   render();
 }
 
+let favBusy = false;
 async function refreshFavs(force) {
   const ids = Object.keys(favs);
   if (!ids.length) return renderFavs();
+  if (favBusy) return;
+  favBusy = true;
+  $('#favall').disabled = true; $('#favall span').textContent = 'Updating…';
   $('#fstatus').textContent = `Updating ${ids.length} favorite${ids.length > 1 ? 's' : ''} from Google Maps…`;
-  await fetchLive(ids, force);
-  favsUpdated = Date.now();
-  renderFavs();
+  try { await fetchLive(ids, force); favsUpdated = Date.now(); }
+  finally { favBusy = false; $('#favall').disabled = false; $('#favall span').textContent = 'Update all'; renderFavs(); }
 }
+$('#favall').addEventListener('click', () => refreshFavs(true));
 
 function locate(load) {
   const go = (lat, lng) => { map.setView([lat, lng], 15); };
