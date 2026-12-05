@@ -82,6 +82,10 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
 #drawhint{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:600;padding:4px 4px 4px 14px;border-radius:99px;background:#14101cee;border:1px solid var(--accent);font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px;white-space:nowrap}
 #drawhint button,#boxbar .x{width:32px;height:32px;padding:0;border-radius:50%;border:0;background:var(--line);cursor:pointer;font-size:16px;line-height:1;display:grid;place-items:center}
 #map.drawing{cursor:crosshair;touch-action:none}
+.osm{width:16px;height:16px;border-radius:50%;background:#cfc6dd;border:3px solid #14101c;box-shadow:0 1px 4px #0008}
+.osm.bar{background:#b9a6ff}
+#toast{position:absolute;bottom:150px;left:50%;transform:translateX(-50%);z-index:700;max-width:calc(100% - 32px);padding:10px 16px;border-radius:14px;background:#14101cf2;border:1px solid var(--line);font-size:14px;text-align:center;box-shadow:0 4px 14px #0009}
+#zoomhint{position:absolute;left:12px;top:12px;z-index:550;padding:6px 12px;border-radius:99px;background:#14101cdd;border:1px solid var(--line);font-size:12px;color:var(--mute)}
 #boxbar{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:600;background:#14101cee;border:1px solid var(--accent);border-radius:99px;padding:4px;display:flex;align-items:center;gap:4px;box-shadow:0 4px 14px #0009;max-width:calc(100% - 20px)}
 #boxbar .seg{display:flex;gap:2px;background:var(--line);border-radius:99px;padding:2px}
 #boxbar .seg button{width:34px;height:30px;border-radius:99px;border:0;background:transparent;cursor:pointer;font-size:13px;color:var(--mute)}
@@ -106,6 +110,8 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
     <button class="run" id="boxgo" type="button">Search</button><button class="x" id="boxx" type="button" aria-label="Cancel">✕</button>
   </div>
   <div id="maploading" hidden>Getting live readings…</div>
+  <div id="toast" hidden></div>
+  <div id="zoomhint" hidden>Zoom in to tap any bar or restaurant</div>
   <div id="top" hidden><h2>Busiest right now</h2><div class="strip" id="strip"></div></div>
 </section>
 
@@ -437,7 +443,7 @@ function renderMap() {
   }).join('');
 }
 
-function render() { renderMap(); renderList(); renderFavs(); }
+function render() { renderMap(); renderList(); renderFavs(); if (typeof renderOsm === 'function') renderOsm(); }
 
 // ---------- Draw a box, then search only inside it ----------
 let drawing = false, box = null, boxStart = null, boxMax = 20;
@@ -446,7 +452,7 @@ function startDraw() {
   if (box) { box.remove(); box = null; }
   drawing = true; map.dragging.disable(); map.closePopup();
   mapEl.classList.add('drawing');
-  $('#drawbtn').hidden = true; $('#boxbar').hidden = true; $('#drawhint').hidden = false;
+  $('#drawbtn').hidden = true; $('#boxbar').hidden = true; $('#drawhint').hidden = false; $('#zoomhint').hidden = true;
 }
 function endDraw(keepBox) {
   drawing = false; boxStart = null; map.dragging.enable();
@@ -513,6 +519,88 @@ async function loadArea(b) {
   if (box) { box.setStyle({ fillOpacity: 0, dashArray: '2 6', opacity: .5 }); }
 }
 
+// ---------- Tap any bar/restaurant on the map (free OpenStreetMap data) ----------
+let toastT;
+function toast(msg, ms = 3500) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); if (ms) toastT = setTimeout(() => { t.hidden = true; }, ms); }
+const OSM_MIN_ZOOM = 16;
+const osmPlaces = {};            // osm id -> { id, name, lat, lng, kind }
+const osmDone = [];              // fetched bounds
+const osmLayer = L.layerGroup().addTo(map);
+let osmTimer;
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+async function loadOsm() {
+  if (map.getZoom() < OSM_MIN_ZOOM) { osmLayer.clearLayers(); $('#zoomhint').hidden = drawing || !$('#boxbar').hidden; return; }
+  $('#zoomhint').hidden = true;
+  const b = map.getBounds().pad(0.3);
+  if (!osmDone.some((d) => d.contains(map.getBounds()))) {
+    const q = `[out:json][timeout:20];nwr["amenity"~"^(bar|pub|restaurant|nightclub|biergarten)$"]["name"](${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()});out center 400;`;
+    for (const url of OVERPASS) {
+      try {
+        const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+        if (!r.ok) continue;
+        const j = await r.json();
+        for (const e of j.elements || []) {
+          const lat = e.lat ?? e.center?.lat, lng = e.lon ?? e.center?.lon;
+          if (lat == null || !e.tags?.name) continue;
+          const kind = e.tags.amenity;
+          osmPlaces[e.type + e.id] = { id: e.type + e.id, name: e.tags.name, lat, lng,
+            kind: kind === 'restaurant' ? 'Restaurant' : kind === 'nightclub' ? 'Night club' : kind === 'pub' ? 'Pub' : kind === 'biergarten' ? 'Beer garden' : 'Bar',
+            bar: kind !== 'restaurant', street: [e.tags['addr:housenumber'], e.tags['addr:street']].filter(Boolean).join(' ') };
+        }
+        osmDone.push(b);
+        break;
+      } catch {}
+    }
+  }
+  renderOsm();
+}
+function renderOsm() {
+  osmLayer.clearLayers();
+  if (map.getZoom() < OSM_MIN_ZOOM) return;
+  const known = [...shown(), ...Object.values(favs)].filter((v) => v.lat != null);
+  const view = map.getBounds().pad(0.2);
+  for (const o of Object.values(osmPlaces)) {
+    if (!view.contains([o.lat, o.lng])) continue;
+    if (filter === 'BAR' && !o.bar) continue;
+    if (filter === 'RESTAURANT' && o.bar) continue;
+    if (known.some((v) => map.distance([v.lat, v.lng], [o.lat, o.lng]) < 35)) continue; // already has a Google pin
+    L.marker([o.lat, o.lng], { icon: L.divIcon({ className: '', html: `<div class="osm${o.bar ? ' bar' : ''}"></div>`, iconSize: [16, 16] }), zIndexOffset: -500 })
+      .bindPopup(() => `<div class="pp-n">${esc(o.name)}</div><div class="pp-m">${esc([o.kind, o.street].filter(Boolean).join(' · '))}</div>
+        <div class="pp-m" style="margin-top:6px">Not checked yet</div>
+        <div class="pp-a"><button data-osm-fav="${esc(o.id)}">☆ Favorite</button><button data-osm-check="${esc(o.id)}">Check now</button></div>`,
+        { closeButton: false, offset: [0, -4] })
+      .addTo(osmLayer);
+  }
+}
+map.on('popupopen', () => { $('#drawbtn').style.visibility = 'hidden'; });
+map.on('popupclose', () => { $('#drawbtn').style.visibility = ''; });
+map.on('moveend zoomend', () => { clearTimeout(osmTimer); osmTimer = setTimeout(loadOsm, 500); });
+
+// Find that business on Google Maps (1 place) and get its live busyness
+async function lookupOsm(id, makeFav) {
+  const o = osmPlaces[id]; if (!o) return;
+  map.closePopup();
+  toast(`Checking ${o.name} on Google Maps…`, 0);
+  try {
+    let v;
+    if (DEMO) v = { ...demoNearby(o.lat, o.lng)[0], id: 'demo_0', name: o.name, lat: o.lat, lng: o.lng };
+    else {
+      const res = (await runActor({ searchStringsArray: [o.name], maxCrawledPlacesPerSearch: 3,
+        customGeolocation: { type: 'Point', coordinates: [o.lng, o.lat], radiusKm: 0.5 } })).map(toVenue);
+      v = res.filter((x) => x.lat != null).sort((a, b) => map.distance([a.lat, a.lng], [o.lat, o.lng]) - map.distance([b.lat, b.lng], [o.lat, o.lng]))[0];
+      if (!v || map.distance([v.lat, v.lng], [o.lat, o.lng]) > 250) throw new Error(`Couldn’t find ${o.name} on Google Maps`);
+      remember([v]);
+    }
+    absorb([v]);
+    if (!area.some((x) => x.id === v.id)) area = [...area, v];
+    if (makeFav) { const { live: _, ...snap } = v; favs[v.id] = snap; store.set('bb_favs', favs); }
+    render();
+    const L0 = live[v.id];
+    toast(`${v.name}: ${L0?.text || (L0?.noData ? 'no busyness data on Google' : 'no live reading right now')}${L0?.live != null ? ' · ' + L0.live + '%' : ''}${makeFav ? ' · added to Favorites ★' : ''}`);
+    markers[v.id]?.openPopup();
+  } catch (e) { toast(e.message); }
+}
+
 // Show the last area you searched (from this phone, no new Apify charge)
 function restoreLast() {
   const last = store.get('bb_last', null);
@@ -571,6 +659,9 @@ function showTab(t) {
 
 // ---------- Events ----------
 document.addEventListener('click', (e) => {
+  const of = e.target.closest('[data-osm-fav]'), oc = e.target.closest('[data-osm-check]');
+  if (of) return lookupOsm(of.dataset.osmFav, true);
+  if (oc) return lookupOsm(oc.dataset.osmCheck, false);
   const f = e.target.closest('[data-fav]'), l = e.target.closest('[data-live]'), g = e.target.closest('[data-go]');
   if (f) {
     const id = f.dataset.fav;
@@ -593,18 +684,26 @@ $('#loc').addEventListener('click', () => locate());
 $('#sf').addEventListener('submit', async (e) => {
   e.preventDefault();
   const q = $('#q').value.trim();
-  if (!q) { searchResults = null; return render(); }
-  $('#maploading').hidden = false; setStatus(`Searching Google Maps for “${q}”…`);
+  $('#q').blur();
+  if (!q) { searchResults = null; render(); return toast('Search cleared'); }
+  if (!TOKEN && !DEMO) return openSheet('Connect Apify to search.');
+  filter = 'ALL'; document.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('on', x.dataset.f === 'ALL'));
+  if (tab !== 'map' && tab !== 'list') showTab('map');
+  toast(`Searching Google Maps for “${q}”… (about 10 seconds)`, 0);
+  setStatus(`Searching Google Maps for “${q}”…`);
   try {
     const c = map.getCenter();
-    const j = { venues: await apiSearch(q, c.lat, c.lng) };
-    searchResults = absorb(j.venues);
-    setStatus(`${searchResults.length} result${searchResults.length === 1 ? '' : 's'} for “${q}” · clear the search to go back`);
+    const res = await apiSearch(q, c.lat, c.lng);
+    if (!res.length) { toast(`No places found for “${q}”`); setStatus(`No places found for “${q}”`); return; }
+    searchResults = absorb(res);
+    setStatus(`${searchResults.length} result${searchResults.length === 1 ? '' : 's'} for “${q}” · clear the search box to go back`);
     render();
     const pts = searchResults.filter((v) => v.lat != null).map((v) => [v.lat, v.lng]);
-    if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
-  } catch (err) { setStatus('Search failed: ' + err.message); }
-  $('#maploading').hidden = true;
+    if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 17 });
+    const top = searchResults[0];
+    toast(`${searchResults.length} result${searchResults.length === 1 ? '' : 's'} for “${q}” · clear the box to go back`);
+    setTimeout(() => markers[top.id]?.openPopup(), 400);
+  } catch (err) { toast('Search failed: ' + err.message, 6000); setStatus('Search failed: ' + err.message); }
 });
 // Opening (or returning to) the app refreshes favorites with live readings
 document.addEventListener('visibilitychange', () => {
@@ -636,6 +735,7 @@ $('#tsave').addEventListener('click', async () => {
 render();
 if (TOKEN) { refreshFavs(); if (!restoreLast()) locate(); }
 else { map.setView(pos ? [pos.lat, pos.lng] : [32.7157, -117.1611], 15); openSheet(); }
+setTimeout(loadOsm, 800);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 </script>
