@@ -78,7 +78,18 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
 .pp-l{font-weight:700;margin:8px 0 2px}
 .pp-a{display:flex;gap:6px;margin-top:10px}
 .pp-a button,.pp-a a{flex:1;height:36px;border-radius:9px;border:1px solid var(--line);background:transparent;color:var(--ink)!important;font-size:13px;cursor:pointer;display:grid;place-items:center;text-decoration:none}
-#here{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:500;height:40px;padding:0 18px;border-radius:99px;border:0;background:var(--ink);color:var(--bg);font-weight:600;font-size:14px;box-shadow:0 4px 14px #0009;cursor:pointer;white-space:nowrap}
+#drawbtn{position:absolute;top:12px;right:12px;z-index:600;height:44px;padding:0 16px;border-radius:99px;border:0;background:var(--accent);color:#14101c;font-weight:700;font-size:14px;box-shadow:0 4px 14px #0009;cursor:pointer;display:flex;align-items:center;gap:6px}
+#drawhint{position:absolute;top:12px;left:12px;right:12px;z-index:600;padding:10px 14px;border-radius:14px;background:#14101cee;border:1px solid var(--accent);font-size:14px;display:flex;align-items:center;gap:10px}
+#drawhint span{flex:1}
+#drawhint button,#boxbar .x{height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:transparent;cursor:pointer;font-size:14px}
+#map.drawing{cursor:crosshair;touch-action:none}
+#boxbar{position:absolute;left:12px;right:12px;top:12px;z-index:600;background:var(--card);border:1px solid var(--accent);border-radius:16px;padding:12px;box-shadow:0 6px 20px #000a}
+#boxbar .lbl{font-size:13px;color:var(--mute);margin-bottom:8px}
+#boxbar .seg{display:flex;gap:6px;margin-bottom:10px}
+#boxbar .seg button{flex:1;height:38px;border-radius:10px;border:1px solid var(--line);background:transparent;cursor:pointer;font-size:14px}
+#boxbar .seg button.on{background:var(--ink);color:var(--bg);font-weight:700}
+#boxbar .go{display:flex;gap:8px}
+#boxbar .go .run{flex:1;height:44px;border-radius:12px;border:0;background:var(--accent);color:#14101c;font-weight:700;font-size:15px;cursor:pointer}
 #maploading{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:500;padding:9px 16px;border-radius:99px;background:#14101cee;border:1px solid var(--line);font-size:13px;white-space:nowrap}
 #top{position:absolute;left:0;right:0;bottom:0;z-index:500;padding:10px 0 12px;background:linear-gradient(transparent,#14101cf2 30%)}
 #top h2{margin:0 16px 6px;font-size:13px;font-weight:600;color:var(--mute)}
@@ -91,7 +102,13 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
 </style>
 <section class="view on" id="v-map">
   <div id="map"></div>
-  <button id="here" hidden>Search this area</button>
+  <button id="drawbtn" type="button"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="4 3"/></svg>Draw area</button>
+  <div id="drawhint" hidden><span>Drag a box over the area you want to check</span><button type="button" id="drawcancel">Cancel</button></div>
+  <div id="boxbar" hidden>
+    <div class="lbl">How many places to check in this box?</div>
+    <div class="seg" id="maxseg"><button data-max="10">10</button><button data-max="20" class="on">20</button><button data-max="40">40</button></div>
+    <div class="go"><button class="run" id="boxgo" type="button">Search</button><button class="x" id="boxx" type="button">Cancel</button></div>
+  </div>
   <div id="maploading" hidden>Getting live readings…</div>
   <div id="top" hidden><h2>Busiest right now</h2><div class="strip" id="strip"></div></div>
 </section>
@@ -244,15 +261,15 @@ function toVenue(p) {
 }
 function remember(list) { for (const v of list) placeCache[v.id] = { t: Date.now(), v }; saveCache(); return list; }
 
-async function apiNearby(lat, lng, radius) {
-  if (DEMO) return demoNearby(lat, lng);
-  const key = `${lat.toFixed(3)},${lng.toFixed(3)},${Math.round(radius / 250)}`;
+async function apiBox(b, max, terms) {
+  if (DEMO) return demoNearby((b.s + b.n) / 2, (b.w + b.e) / 2).slice(0, max);
+  const key = [b.s, b.w, b.n, b.e].map((x) => x.toFixed(4)).join(',') + `|${max}|${terms}`;
   const hit = areaCache[key];
   if (hit && Date.now() - hit.t < TTL && hit.ids.every((id) => placeCache[id])) return hit.ids.map((id) => placeCache[id].v);
   const raw = await runActor({
-    searchStringsArray: ['bars', 'restaurants'],
-    customGeolocation: { type: 'Point', coordinates: [lng, lat], radiusKm: Math.min(3, Math.max(0.3, radius / 1000)) },
-    maxCrawledPlacesPerSearch: 20,
+    searchStringsArray: terms,
+    customGeolocation: { type: 'Polygon', coordinates: [[[b.w, b.s], [b.e, b.s], [b.e, b.n], [b.w, b.n], [b.w, b.s]]] },
+    maxCrawledPlacesPerSearch: Math.ceil(max / terms.length),
   });
   const seen = new Set();
   const list = remember(raw.filter((p) => !seen.has(p.placeId) && seen.add(p.placeId)).map(toVenue));
@@ -345,7 +362,7 @@ function card(v) {
 function renderList() {
   const items = sorted(shown());
   $('#list').innerHTML = items.length ? items.map(card).join('')
-    : `<div class="empty"><strong>Nothing here yet</strong>Move the map and tap “Search this area”, or search by name.</div>`;
+    : `<div class="empty"><strong>Nothing here yet</strong>Tap “Draw area” on the map and drag a box over the spot you want to check, or search by name.</div>`;
 }
 function renderFavs() {
   let items = Object.values(favs);
@@ -416,34 +433,92 @@ function renderMap() {
 
 function render() { renderMap(); renderList(); renderFavs(); }
 
-// "Search this area" after the map moves away from what's loaded
-function radiusFromMap() {
-  const b = map.getBounds(), c = map.getCenter();
-  return Math.min(3000, Math.max(400, Math.round(c.distanceTo(b.getNorthEast()) * 0.75)));
+// ---------- Draw a box, then search only inside it ----------
+let drawing = false, box = null, boxStart = null, boxMax = 20;
+const mapEl = $('#map');
+function startDraw() {
+  if (box) { box.remove(); box = null; }
+  drawing = true; map.dragging.disable(); map.closePopup();
+  mapEl.classList.add('drawing');
+  $('#drawbtn').hidden = true; $('#boxbar').hidden = true; $('#drawhint').hidden = false;
 }
-map.on('moveend', () => {
-  if (!lastLoad) return;
-  const c = map.getCenter();
-  const moved = c.distanceTo([lastLoad.lat, lastLoad.lng]) > lastLoad.radius * 0.5;
-  const zoomedOut = radiusFromMap() > lastLoad.radius * 1.6 && lastLoad.radius < 3000;
-  $('#here').hidden = !(moved || zoomedOut) || !$('#maploading').hidden;
+function endDraw(keepBox) {
+  drawing = false; boxStart = null; map.dragging.enable();
+  mapEl.classList.remove('drawing');
+  $('#drawhint').hidden = true;
+  if (!keepBox) { if (box) box.remove(); box = null; $('#boxbar').hidden = true; $('#drawbtn').hidden = false; }
+}
+mapEl.addEventListener('pointerdown', (e) => {
+  if (!drawing) return;
+  e.preventDefault(); e.stopPropagation();
+  mapEl.setPointerCapture?.(e.pointerId);
+  boxStart = map.mouseEventToLatLng(e);
+  if (box) box.remove();
+  box = L.rectangle([boxStart, boxStart], { color: '#ff8fa3', weight: 2, dashArray: '6 4', fillOpacity: .12 }).addTo(map);
+}, true);
+mapEl.addEventListener('pointermove', (e) => {
+  if (!drawing || !boxStart) return;
+  e.preventDefault(); e.stopPropagation();
+  box.setBounds([boxStart, map.mouseEventToLatLng(e)]);
+}, true);
+mapEl.addEventListener('pointerup', (e) => {
+  if (!drawing || !boxStart) return;
+  e.preventDefault(); e.stopPropagation();
+  const end = map.mouseEventToLatLng(e);
+  const a = map.latLngToContainerPoint(boxStart), z = map.latLngToContainerPoint(end);
+  if (Math.abs(a.x - z.x) < 20 || Math.abs(a.y - z.y) < 20) { box.remove(); box = null; boxStart = null; return; } // too small, try again
+  box.setBounds([boxStart, end]);
+  endDraw(true);
+  $('#boxbar').hidden = false; updateBoxBtn();
+}, true);
+function terms() { return filter === 'BAR' ? ['bars'] : filter === 'RESTAURANT' ? ['restaurants'] : ['bars', 'restaurants']; }
+function updateBoxBtn() {
+  const cents = Math.max(1, Math.round(boxMax * 0.35));
+  $('#boxgo').textContent = `Search up to ${boxMax} ${filter === 'BAR' ? 'bars' : filter === 'RESTAURANT' ? 'restaurants' : 'places'} · about ${cents}¢`;
+}
+$('#maxseg').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-max]'); if (!b) return;
+  boxMax = +b.dataset.max;
+  document.querySelectorAll('#maxseg button').forEach((x) => x.classList.toggle('on', x === b));
+  updateBoxBtn();
 });
-$('#here').addEventListener('click', () => { const c = map.getCenter(); loadArea(c.lat, c.lng, radiusFromMap()); });
+$('#drawbtn').addEventListener('click', startDraw);
+$('#drawcancel').addEventListener('click', () => endDraw(false));
+$('#boxx').addEventListener('click', () => endDraw(false));
+$('#boxgo').addEventListener('click', () => {
+  const bb = box.getBounds();
+  const b = { s: bb.getSouth(), w: bb.getWest(), n: bb.getNorth(), e: bb.getEast() };
+  $('#boxbar').hidden = true;
+  loadArea(b);
+});
 
-async function loadArea(lat, lng, radius, fit) {
-  $('#here').hidden = true; $('#maploading').hidden = false;
+async function loadArea(b) {
+  $('#maploading').hidden = false; $('#drawbtn').hidden = true;
   setStatus('Getting live readings from Google Maps… (about 10–40 seconds)');
   try {
-    const j = { venues: await apiNearby(lat, lng, radius) };
-    area = absorb(j.venues); searchResults = null; $('#q').value = '';
-    lastLoad = { lat, lng, radius };
+    const list = await apiBox(b, boxMax, terms());
+    area = absorb(list); searchResults = null; $('#q').value = '';
+    store.set('bb_last', { ids: area.map((v) => v.id), t: Date.now(), b });
     const n = area.filter((v) => live[v.id]?.live != null).length;
     setStatus(`${area.length} places · ${n} with live readings · Google Maps, ${clock(Date.now())}`);
     render();
-    const pts = area.filter((v) => v.lat != null).map((v) => [v.lat, v.lng]);
-    if (fit && pts.length) { map.fitBounds(pts, { padding: [30, 30], maxZoom: 16 }); lastLoad = { lat, lng, radius: Math.max(radius, radiusFromMap()) }; }
-  } catch (e) { setStatus('Could not load this area: ' + e.message); }
-  $('#maploading').hidden = true;
+  } catch (e) { setStatus('Could not load this area: ' + e.message); $('#top').hidden = false; $('#strip').innerHTML = `<div class="tc" style="width:auto;cursor:default">${esc(e.message)}</div>`; }
+  $('#maploading').hidden = true; $('#drawbtn').hidden = false;
+  if (box) { box.setStyle({ fillOpacity: 0, dashArray: '2 6', opacity: .5 }); }
+}
+
+// Show the last area you searched (from this phone, no new Apify charge)
+function restoreLast() {
+  const last = store.get('bb_last', null);
+  if (!last?.ids?.length) return false;
+  area = last.ids.map((id) => placeCache[id]?.v).filter(Boolean);
+  if (!area.length) return false;
+  absorb(area);
+  setStatus(`${area.length} places · last checked ${clock(last.t)} · draw a new area to update`);
+  if (last.b) { box = L.rectangle([[last.b.s, last.b.w], [last.b.n, last.b.e]], { color: '#ff8fa3', weight: 2, dashArray: '2 6', opacity: .5, fillOpacity: 0 }).addTo(map);
+    map.fitBounds(box.getBounds(), { padding: [20, 20] }); }
+  render();
+  return true;
 }
 function setStatus(t) { $('#status').textContent = t; }
 
@@ -466,7 +541,7 @@ async function refreshFavs(force) {
 }
 
 function locate(load) {
-  const go = (lat, lng) => { map.setView([lat, lng], 15); if (load) loadArea(lat, lng, 1500, true); };
+  const go = (lat, lng) => { map.setView([lat, lng], 15); };
   if (!navigator.geolocation) return go(map.getCenter().lat, map.getCenter().lng);
   navigator.geolocation.getCurrentPosition((p) => {
     pos = { lat: +p.coords.latitude.toFixed(5), lng: +p.coords.longitude.toFixed(5) }; store.set('bb_pos', pos);
@@ -499,12 +574,12 @@ document.addEventListener('click', (e) => {
 });
 $('#chips').addEventListener('click', (e) => {
   const c = e.target.closest('.chip'); if (!c) return;
-  if (c.dataset.f) { filter = c.dataset.f; document.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('on', x === c)); }
+  if (c.dataset.f) { filter = c.dataset.f; document.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('on', x === c)); updateBoxBtn(); }
   if (c.dataset.s) { sort = c.dataset.s; document.querySelectorAll('[data-s]').forEach((x) => x.classList.toggle('on', x === c)); }
   render();
 });
 document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
-$('#loc').addEventListener('click', () => locate(true));
+$('#loc').addEventListener('click', () => locate());
 $('#sf').addEventListener('submit', async (e) => {
   e.preventDefault();
   const q = $('#q').value.trim();
@@ -531,7 +606,7 @@ setInterval(() => { if (!document.hidden && Object.keys(favs).length) refreshFav
 function openSheet(msg) { $('#tok').value = TOKEN; $('#tmsg').textContent = msg || ''; $('#tmsg').style.color = 'var(--mute)'; $('#sheet').hidden = false; }
 $('#gear').addEventListener('click', () => openSheet(TOKEN ? 'Connected. Paste a new token to change it.' : ''));
 $('#tclose').addEventListener('click', () => { $('#sheet').hidden = true; });
-$('#tdemo').addEventListener('click', () => { DEMO = true; $('#demo').hidden = false; $('#sheet').hidden = true; locate(true); });
+$('#tdemo').addEventListener('click', () => { DEMO = true; $('#demo').hidden = false; $('#sheet').hidden = true; locate(); });
 $('#tsave').addEventListener('click', async () => {
   const t = $('#tok').value.trim();
   const m = $('#tmsg');
@@ -544,12 +619,12 @@ $('#tsave').addEventListener('click', async () => {
     TOKEN = t; DEMO = false; store.set('bb_token', t);
     m.style.color = 'var(--q)'; m.textContent = `Connected to ${j.data?.username || 'your account'}.`;
     $('#demo').hidden = true;
-    setTimeout(() => { $('#sheet').hidden = true; refreshFavs(true); locate(true); }, 700);
+    setTimeout(() => { $('#sheet').hidden = true; refreshFavs(true); locate(); }, 700);
   } catch (e) { m.style.color = 'var(--p)'; m.textContent = e.message; }
 });
 
 render();
-if (TOKEN) { refreshFavs(); locate(true); }
+if (TOKEN) { refreshFavs(); if (!restoreLast()) locate(); }
 else { map.setView(pos ? [pos.lat, pos.lng] : [32.7157, -117.1611], 15); openSheet(); }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
