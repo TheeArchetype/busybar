@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14101c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<title>BusyBar</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#14101c;--card:#1f1929;--line:#2e2640;--ink:#f4f0fa;--mute:#a597b8;--accent:#ff8fa3;
+--q:#5fd39a;--m:#ffd166;--b:#ff9f5a;--p:#ff5a6e;--nav:62px}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Inter,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button,input{font:inherit;color:inherit}
+header{flex:none;background:var(--bg);padding:calc(10px + env(safe-area-inset-top)) 16px 10px;border-bottom:1px solid var(--line);z-index:5}
+h1{margin:0 0 8px;font-size:24px;font-weight:700;letter-spacing:-.02em;display:flex;align-items:center;gap:8px}
+h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padding:2px 8px;border-radius:99px}
+.searchrow{display:flex;gap:8px}
+.searchrow input{flex:1;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:0 14px;font-size:16px}
+.iconbtn{height:44px;min-width:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);cursor:pointer;padding:0 12px;display:grid;place-items:center}
+.chips{display:flex;gap:8px;margin-top:10px;overflow-x:auto;scrollbar-width:none}
+.chip{flex:none;height:34px;padding:0 14px;border-radius:99px;border:1px solid var(--line);background:transparent;cursor:pointer;font-size:14px;color:var(--mute)}
+.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+.view{flex:1;position:relative;overflow:hidden;display:none}
+.view.on{display:block}
+.scrollv{overflow-y:auto;-webkit-overflow-scrolling:touch}
+.scrollv>.inner{padding:12px 16px 24px;max-width:720px;margin:0 auto}
+.status{color:var(--mute);font-size:14px;margin:2px 0 12px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<header>
+  <h1>BusyBar <small id="demo" hidden>Demo data</small>
+    <button class="iconbtn" id="gear" type="button" aria-label="Settings" style="margin-left:auto;height:36px;min-width:36px">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button></h1>
+  <form class="searchrow" id="sf">
+    <input id="q" type="search" placeholder="Search a bar or restaurant" autocomplete="off" enterkeyhint="search">
+    <button class="iconbtn" type="button" id="loc" aria-label="Go to my location">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/></svg>
+    </button>
+  </form>
+  <div class="chips" id="chips">
+    <button class="chip on" data-f="ALL">All</button>
+    <button class="chip" data-f="BAR">Bars</button>
+    <button class="chip" data-f="RESTAURANT">Restaurants</button>
+    <button class="chip on" data-s="busy">Busiest first</button>
+    <button class="chip" data-s="quiet">Quietest first</button>
+  </div>
+</header>
+
+<!-- MAP -->
+<style>
+#map{position:absolute;inset:0;background:#1b1625}
+.leaflet-container{font:inherit}
+.leaflet-tile-pane{filter:invert(1) hue-rotate(200deg) brightness(.85) contrast(.9) saturate(.6)}
+.leaflet-control-attribution{background:#14101ccc!important;color:var(--mute)!important;font-size:10px}
+.leaflet-control-attribution a{color:var(--mute)!important}
+.pin{display:grid;place-items:center;border-radius:50%;font-weight:700;font-size:12px;color:#14101c;border:2px solid #14101c;box-shadow:0 2px 8px #0008}
+.pin.top{font-size:14px;border:3px solid #fff}
+.pin.none{background:#5b5070!important;border-color:#14101c}
+.pin.fav::after{content:"★";position:absolute;top:-9px;right:-7px;color:var(--m);font-size:14px;text-shadow:0 0 3px #000}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.leaflet-popup-content{margin:12px 14px;min-width:200px}
+.pp-n{font-weight:700;font-size:15px}
+.pp-m{color:var(--mute);font-size:12px}
+.pp-l{font-weight:700;margin:8px 0 2px}
+.pp-a{display:flex;gap:6px;margin-top:10px}
+.pp-a button,.pp-a a{flex:1;height:36px;border-radius:9px;border:1px solid var(--line);background:transparent;color:var(--ink)!important;font-size:13px;cursor:pointer;display:grid;place-items:center;text-decoration:none}
+#here{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:500;height:40px;padding:0 18px;border-radius:99px;border:0;background:var(--ink);color:var(--bg);font-weight:600;font-size:14px;box-shadow:0 4px 14px #0009;cursor:pointer;white-space:nowrap}
+#maploading{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:500;padding:9px 16px;border-radius:99px;background:#14101cee;border:1px solid var(--line);font-size:13px;white-space:nowrap}
+#top{position:absolute;left:0;right:0;bottom:0;z-index:500;padding:10px 0 12px;background:linear-gradient(transparent,#14101cf2 30%)}
+#top h2{margin:0 16px 6px;font-size:13px;font-weight:600;color:var(--mute)}
+.strip{display:flex;gap:10px;overflow-x:auto;padding:0 16px;scroll-snap-type:x mandatory;scrollbar-width:none}
+.tc{flex:none;width:200px;scroll-snap-align:start;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;cursor:pointer;text-align:left}
+.tc .r{display:flex;gap:8px;align-items:center}
+.tc .rk{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:12px;color:#14101c}
+.tc .n{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tc .l{font-size:13px;margin-top:4px;font-weight:600}
+</style>
+<section class="view on" id="v-map">
+  <div id="map"></div>
+  <button id="here" hidden>Search this area</button>
+  <div id="maploading" hidden>Getting live readings…</div>
+  <div id="top" hidden><h2>Busiest right now</h2><div class="strip" id="strip"></div></div>
+</section>
+
+<!-- LIST + FAVORITES -->
+<style>
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.top{display:flex;gap:10px;align-items:flex-start}
+.top .t{flex:1}
+.name{font-weight:600;font-size:17px;line-height:1.25}
+.meta{color:var(--mute);font-size:13px;margin-top:2px}
+.star{background:none;border:0;cursor:pointer;width:44px;height:44px;margin:-8px -8px 0 0;display:grid;place-items:center}
+.star svg{width:24px;height:24px}
+.level{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;margin:12px 0 6px;gap:2px 10px}
+.lvl{font-weight:700;font-size:18px}
+.src{font-size:12px;color:var(--mute);white-space:nowrap;display:flex;align-items:center;gap:5px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--p);animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.3}}
+.meter{height:10px;border-radius:99px;background:var(--line);overflow:hidden;position:relative}
+.meter i{display:block;height:100%;border-radius:99px;transition:width .5s}
+.meter b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink);opacity:.8}
+.spark{display:flex;align-items:flex-end;gap:2px;height:34px;margin-top:12px}
+.spark span{flex:1;background:#3a3050;border-radius:2px 2px 0 0;min-height:2px}
+.spark span.now{background:var(--accent)}
+.hours{display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin-top:3px}
+.actions{display:flex;gap:8px;margin-top:12px}
+.actions a,.actions button{flex:1;height:40px;border-radius:10px;border:1px solid var(--line);background:transparent;cursor:pointer;font-size:14px;display:grid;place-items:center;text-decoration:none;color:var(--ink)}
+.empty{text-align:center;color:var(--mute);padding:48px 16px}
+.empty strong{display:block;color:var(--ink);font-size:18px;margin-bottom:6px}
+</style>
+<section class="view scrollv" id="v-list"><div class="inner"><div class="status" id="status"></div><div id="list"></div></div></section>
+<section class="view scrollv" id="v-favs"><div class="inner"><div class="status" id="fstatus"></div><div id="flist"></div></div></section>
+
+<!-- SETTINGS -->
+<style>
+#sheet{position:fixed;inset:0;z-index:2000;background:#000a;display:flex;align-items:flex-end;justify-content:center}
+#sheet .box{width:100%;max-width:520px;background:var(--card);border:1px solid var(--line);border-radius:20px 20px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom))}
+#sheet h2{margin:0 0 6px;font-size:20px}
+#sheet p{margin:0 0 12px;color:var(--mute);font-size:14px}
+#sheet input{width:100%;height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:0 14px;font-size:16px}
+#sheet .row{display:flex;gap:8px;margin-top:12px}
+#sheet .row button{flex:1;height:46px;border-radius:12px;border:1px solid var(--line);background:transparent;cursor:pointer;font-weight:600}
+#sheet .row .pri{background:var(--accent);color:#14101c;border-color:var(--accent)}
+#tmsg{font-size:14px;margin-top:10px;min-height:20px}
+</style>
+<div id="sheet" hidden><div class="box" role="dialog" aria-labelledby="sh">
+  <h2 id="sh">Connect your Apify account</h2>
+  <p>Paste your Apify API token (Apify → Settings → API &amp; Integrations). It’s saved only on this phone and used only to talk to Apify.</p>
+  <input id="tok" type="password" placeholder="apify_api_…" autocomplete="off" spellcheck="false">
+  <div id="tmsg"></div>
+  <div class="row"><button class="pri" id="tsave" type="button">Save &amp; connect</button></div>
+  <div class="row"><button id="tdemo" type="button">Try demo data</button><button id="tclose" type="button">Close</button></div>
+</div></div>
+
+<!-- NAV -->
+<style>
+nav{flex:none;display:flex;background:#1a1424;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:6}
+nav button{flex:1;height:var(--nav);background:none;border:0;cursor:pointer;color:var(--mute);font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;position:relative}
+nav button.on{color:var(--accent)}
+nav svg{width:22px;height:22px}
+.badge{position:absolute;top:8px;left:calc(50% + 6px);min-width:18px;height:18px;border-radius:9px;background:var(--p);color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center;padding:0 5px}
+</style>
+<nav>
+  <button class="on" data-tab="map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>Map</button>
+  <button data-tab="list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>List</button>
+  <button data-tab="favs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>Favorites<span class="badge" id="fbadge" hidden></span></button>
+</nav>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+let tab = 'map', filter = 'ALL', sort = 'busy';
+let area = [], searchResults = null;          // venues currently loaded
+let favs = store.get('bb_favs', {});          // id -> venue snapshot
+const live = {};                               // id -> live reading
+let pos = store.get('bb_pos', null);
+let lastLoad = null;                           // {lat,lng,radius}
+let favsUpdated = null;
+
+const hourIdx = (h) => (h - 6 + 24) % 24;
+const nowI = () => hourIdx(new Date().getHours());
+const typical = (v) => { const L = live[v.id]; return L?.usual ?? L?.dayRaw?.[nowI()] ?? null; };
+const busy = (v) => live[v.id]?.live ?? typical(v);
+const level = (v) => v == null ? ['No data', '#5b5070']
+  : v < 25 ? ['Not busy', 'var(--q)'] : v < 55 ? ['A little busy', 'var(--m)']
+  : v < 85 ? ['Busy', 'var(--b)'] : ['Packed', 'var(--p)'];
+const hex = { 'var(--q)': '#5fd39a', 'var(--m)': '#ffd166', 'var(--b)': '#ff9f5a', 'var(--p)': '#ff5a6e' };
+const when = () => `&hour=${new Date().getHours()}&weekday=${new Date().getDay()}`;
+const absorb = (vs) => { for (const v of vs) if (v.live) live[v.id] = v.live; return vs; };
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const mapsUrl = (v) => v.mapsUrl || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(v.name + ' ' + (v.address || ''))}`;
+const shown = () => {
+  let items = searchResults ?? area;
+  if (filter !== 'ALL') items = items.filter((v) => v.type === filter);
+  return items;
+};
+const sorted = (items) => [...items].sort((a, b) => sort === 'busy'
+  ? (busy(b) ?? -1) - (busy(a) ?? -1) : (busy(a) ?? 999) - (busy(b) ?? 999));
+
+// ---------- Apify, called straight from the phone ----------
+const ACTOR = 'compass~crawler-google-places';
+const TTL = 10 * 60e3;
+let TOKEN = store.get('bb_token', '');
+let DEMO = !TOKEN;
+const placeCache = store.get('bb_cache', {});       // id -> { t, v }  (kept on the phone)
+const areaCache = {};
+const saveCache = () => {
+  const keep = {}; const now = Date.now();
+  for (const [id, c] of Object.entries(placeCache)) if (favs[id] || now - c.t < 2 * 3600e3) keep[id] = c;
+  store.set('bb_cache', keep);
+};
+
+async function runActor(input) {
+  const r = await fetch(`https://api.apify.com/v2/acts/${ACTOR}/run-sync-get-dataset-items?timeout=120`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ language: 'en', scrapePlaceDetailPage: true, maxReviews: 0, maxImages: 0, maxQuestions: 0, ...input }),
+  });
+  const j = await r.json().catch(() => null);
+  if (r.status === 401) throw new Error('Apify token not accepted — check it in Settings');
+  if (!r.ok || !Array.isArray(j)) throw new Error(j?.error?.message || `Apify error ${r.status}`);
+  return j.filter((p) => p.placeId && !p.permanentlyClosed);
+}
+
+const DAYK = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+const BAR_RE = /\bbar\b|pub|lounge|night ?club|brewery|brew pub|tavern|saloon|taproom|speakeasy|cocktail|wine bar|karaoke/i;
+function toVenue(p) {
+  const d = new Date(), hist = p.popularTimesHistogram?.[DAYK[d.getDay()]] || null;
+  let dayRaw = null, usual = null;
+  if (hist?.length) {
+    const byHour = Object.fromEntries(hist.map((h) => [h.hour, h.occupancyPercent]));
+    dayRaw = Array.from({ length: 24 }, (_, i) => byHour[(i + 6) % 24] ?? 0);
+    usual = byHour[d.getHours()] ?? null;
+  }
+  const lv = p.popularTimesLivePercent ?? null;
+  return {
+    id: p.placeId, name: p.title, address: p.address, lat: p.location?.lat, lng: p.location?.lng,
+    type: BAR_RE.test(p.categoryName || '') ? 'BAR' : 'RESTAURANT', category: p.categoryName,
+    rating: p.totalScore, reviews: p.reviewsCount, price: p.price || null, mapsUrl: p.url,
+    live: { live: lv, text: p.popularTimesLiveText || null, usual, dayRaw,
+      noData: lv == null && !p.popularTimesLiveText && !dayRaw, checked: Date.now() },
+  };
+}
+function remember(list) { for (const v of list) placeCache[v.id] = { t: Date.now(), v }; saveCache(); return list; }
+
+async function apiNearby(lat, lng, radius) {
+  if (DEMO) return demoNearby(lat, lng);
+  const key = `${lat.toFixed(3)},${lng.toFixed(3)},${Math.round(radius / 250)}`;
+  const hit = areaCache[key];
+  if (hit && Date.now() - hit.t < TTL && hit.ids.every((id) => placeCache[id])) return hit.ids.map((id) => placeCache[id].v);
+  const raw = await runActor({
+    searchStringsArray: ['bars', 'restaurants'],
+    customGeolocation: { type: 'Point', coordinates: [lng, lat], radiusKm: Math.min(3, Math.max(0.3, radius / 1000)) },
+    maxCrawledPlacesPerSearch: 20,
+  });
+  const seen = new Set();
+  const list = remember(raw.filter((p) => !seen.has(p.placeId) && seen.add(p.placeId)).map(toVenue));
+  areaCache[key] = { t: Date.now(), ids: list.map((v) => v.id) };
+  return list;
+}
+async function apiSearch(q, lat, lng) {
+  if (DEMO) return demoNearby(lat, lng).filter((v) => v.name.toLowerCase().includes(q.toLowerCase()));
+  return remember((await runActor({ searchStringsArray: [q.slice(0, 100)], maxCrawledPlacesPerSearch: 10,
+    customGeolocation: { type: 'Point', coordinates: [lng, lat], radiusKm: 25 } })).map(toVenue));
+}
+async function apiLive(ids, force) {
+  const out = {}, stale = [];
+  for (const id of ids) {
+    const c = placeCache[id];
+    if (!force && c && Date.now() - c.t < TTL) out[id] = c.v.live; else stale.push(id);
+  }
+  if (stale.length) {
+    if (DEMO) stale.forEach((id) => { out[id] = demoLive(id); });
+    else {
+      for (const v of remember((await runActor({ placeIds: stale })).map(toVenue))) out[v.id] = v.live;
+      for (const id of stale) if (!out[id]) out[id] = { error: 'Not returned by Google Maps' };
+    }
+  }
+  return out;
+}
+
+// ---------- Demo data ----------
+const DEMO_NAMES = [['The Copper Tap', 'BAR'], ['Harbor Light Kitchen', 'RESTAURANT'], ['Night Owl Lounge', 'BAR'],
+  ['Juniper & Salt', 'RESTAURANT'], ['Low Tide Taproom', 'BAR'], ['Casa Marisol', 'RESTAURANT'],
+  ['Rooftop 9', 'BAR'], ['Fig Tree Bistro', 'RESTAURANT'], ['The Anchor Room', 'BAR'], ['Ember Grill', 'RESTAURANT']];
+const seeded = (n) => { const x = Math.sin(n) * 10000; return x - Math.floor(x); };
+function demoCurve(i, bar) {
+  return Array.from({ length: 24 }, (_, k) => { const h = (k + 6) % 24;
+    const pk = bar ? (h >= 20 || h <= 1 ? 1 : h >= 17 ? .6 : h >= 11 && h <= 13 ? .3 : .05) : (h >= 18 && h <= 20 ? 1 : h >= 11 && h <= 13 ? .75 : h >= 17 && h <= 21 ? .5 : .08);
+    return Math.round(Math.min(100, pk * (70 + seeded(i * 31 + k) * 30))); });
+}
+function demoLive(id) {
+  const i = +id.split('_')[1] || 0, h = new Date().getHours(), dayRaw = demoCurve(i, DEMO_NAMES[i]?.[1] === 'BAR');
+  const usual = dayRaw[(h - 6 + 24) % 24];
+  if (i % 4 === 3) return { live: null, usual, text: null, dayRaw, noData: false, checked: Date.now() };
+  const lv = Math.max(0, Math.min(100, Math.round(usual + (seeded(i + h) - 0.4) * 40)));
+  const text = lv > usual + 10 ? 'Busier than usual' : lv < usual - 10 ? 'Less busy than usual' : lv < 30 ? 'Not too busy' : 'A little busy';
+  return { live: lv, usual, text, dayRaw, noData: false, checked: Date.now() };
+}
+function demoNearby(lat, lng) {
+  return DEMO_NAMES.map(([name, type], i) => ({ id: `demo_${i}`, name, type, category: type === 'BAR' ? 'Bar' : 'Restaurant',
+    address: `${100 + i * 37} Sample St`, lat: lat + (seeded(i) - .5) * .012, lng: lng + (seeded(i + 9) - .5) * .012,
+    rating: +(3.8 + seeded(i + 3) * 1.1).toFixed(1), reviews: Math.round(80 + seeded(i + 5) * 1400),
+    price: ['$10–20', '$20–30', '$30–50'][i % 3], live: demoLive(`demo_${i}`) }));
+}
+
+function labelFor(v) {
+  const L = live[v.id], val = busy(v), [lab0, col] = level(val);
+  const isLive = L?.live != null || !!L?.text;
+  const lab = !L ? 'Checking…' : L.error ? 'Couldn’t load' : isLive && L.text ? L.text
+    : L.noData ? 'No busyness data' : val != null ? 'Usually ' + lab0.toLowerCase() : lab0;
+  return { L, val, col, lab, isLive };
+}
+
+// ---------- Cards (list + favorites) ----------
+function card(v) {
+  const { L, val, col, lab, isLive } = labelFor(v);
+  const fav = !!favs[v.id], usual = typical(v);
+  const src = !L ? '' : L.error ? esc(L.error) : isLive ? `<b class="dot"></b>Live from Google${usual != null ? ` · usually ${usual}%` : ''}`
+    : L.noData ? 'Google shows none for this place' : 'No live reading right now';
+  const raw = L?.dayRaw || [];
+  const spark = raw.length ? `<div class="spark" aria-hidden="true">${raw.map((x, i) =>
+    `<span class="${i === nowI() ? 'now' : ''}" style="height:${Math.max(4, x)}%"></span>`).join('')}</div>
+    <div class="hours"><span>6a</span><span>12p</span><span>6p</span><span>12a</span><span>5a</span></div>` : '';
+  const stars = v.rating ? `★ ${v.rating}${v.reviews ? ` (${v.reviews.toLocaleString()})` : ''}` : '';
+  const price = v.price ? (typeof v.price === 'number' ? '$'.repeat(v.price) : v.price) : '';
+  return `<article class="card">
+    <div class="top"><div class="t">
+      <div class="name">${esc(v.name)}</div>
+      <div class="meta">${esc([v.category || (v.type === 'BAR' ? 'Bar' : 'Restaurant'), stars, price].filter(Boolean).join(' · '))}</div>
+      <div class="meta">${esc(v.address)}</div></div>
+      <button class="star" data-fav="${esc(v.id)}" aria-label="${fav ? 'Remove from' : 'Add to'} favorites" aria-pressed="${fav}">
+        <svg viewBox="0 0 24 24" fill="${fav ? 'var(--m)' : 'none'}" stroke="${fav ? 'var(--m)' : 'var(--mute)'}" stroke-width="2"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>
+      </button></div>
+    <div class="level"><span class="lvl" style="color:${L && !L.error ? col : 'var(--mute)'}">${esc(lab)}${L?.live != null ? ` · ${Math.round(val)}%` : ''}</span><span class="src">${src}</span></div>
+    <div class="meter"><i style="width:${Math.min(100, val ?? 0)}%;background:${col}"></i>${L?.live != null && usual != null ? `<b style="left:${Math.min(99, usual)}%"></b>` : ''}</div>
+    ${spark}
+    <div class="actions">
+      <button data-live="${esc(v.id)}">Refresh</button>
+      <a href="${esc(mapsUrl(v))}" target="_blank" rel="noopener">Open in Maps</a>
+    </div></article>`;
+}
+
+function renderList() {
+  const items = sorted(shown());
+  $('#list').innerHTML = items.length ? items.map(card).join('')
+    : `<div class="empty"><strong>Nothing here yet</strong>Move the map and tap “Search this area”, or search by name.</div>`;
+}
+function renderFavs() {
+  let items = Object.values(favs);
+  if (filter !== 'ALL') items = items.filter((v) => v.type === filter);
+  $('#flist').innerHTML = items.length ? sorted(items).map(card).join('')
+    : `<div class="empty"><strong>No favorites yet</strong>Tap the star on any place. Every time you open the app, your favorites update with Google’s live busyness.</div>`;
+  const n = Object.keys(favs).length;
+  $('#fstatus').textContent = n ? `${n} favorite${n > 1 ? 's' : ''} · live from Google Maps${favsUpdated ? ' · updated ' + clock(favsUpdated) : ''}` : '';
+  const hot = Object.values(favs).filter((v) => (live[v.id]?.live ?? 0) >= 70).length;
+  $('#fbadge').hidden = !hot; $('#fbadge').textContent = hot;
+}
+
+// ---------- Map ----------
+const map = L.map('map', { zoomControl: false, attributionControl: true }).setView(pos ? [pos.lat, pos.lng] : [32.7157, -117.1611], 15);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+const markers = {};
+let meMarker = null;
+
+function pinIcon(v, rank) {
+  const { val, col, isLive } = labelFor(v);
+  const fav = favs[v.id] ? ' fav' : '';
+  if (val == null) return L.divIcon({ className: '', html: `<div class="pin none${fav}" style="width:14px;height:14px"></div>`, iconSize: [14, 14] });
+  const s = rank ? 40 : isLive ? 32 : 24;
+  const txt = rank ? `#${rank}` : isLive ? Math.round(val) : '';
+  return L.divIcon({ className: '', iconSize: [s, s],
+    html: `<div class="pin${rank ? ' top' : ''}${fav}" style="position:relative;width:${s}px;height:${s}px;background:${hex[col] || col};opacity:${isLive ? 1 : .6}">${txt}</div>` });
+}
+
+function popupHtml(v) {
+  const { L: Lv, val, col, lab, isLive } = labelFor(v);
+  const usual = typical(v), fav = !!favs[v.id];
+  return `<div class="pp-n">${esc(v.name)}</div>
+    <div class="pp-m">${esc([v.category, v.rating ? '★ ' + v.rating : '', v.price].filter(Boolean).join(' · '))}</div>
+    <div class="pp-l" style="color:${Lv && !Lv.error ? col : 'var(--mute)'}">${esc(lab)}${Lv?.live != null ? ' · ' + Math.round(val) + '%' : ''}</div>
+    <div class="pp-m">${isLive ? 'Live from Google' : 'No live reading'}${usual != null ? ` · usually ${usual}% now` : ''}</div>
+    <div class="pp-a"><button data-fav="${esc(v.id)}">${fav ? '★ Saved' : '☆ Favorite'}</button>
+    <a href="${esc(mapsUrl(v))}" target="_blank" rel="noopener">Open in Maps</a></div>`;
+}
+
+function topBusy() {
+  return sorted(shown().filter((v) => live[v.id]?.live != null)).slice(0, 5);
+}
+
+function renderMap() {
+  layer.clearLayers();
+  for (const k in markers) delete markers[k];
+  const top = sort === 'busy' ? topBusy() : [];
+  const rank = Object.fromEntries(top.map((v, i) => [v.id, i + 1]));
+  // draw quiet ones first so busy pins sit on top
+  const items = [...shown()].sort((a, b) => (busy(a) ?? -1) - (busy(b) ?? -1));
+  for (const v of items) {
+    if (v.lat == null) continue;
+    const m = L.marker([v.lat, v.lng], { icon: pinIcon(v, rank[v.id]), zIndexOffset: rank[v.id] ? 1000 - rank[v.id] : 0 })
+      .bindPopup(() => popupHtml(v), { closeButton: false, offset: [0, -8] });
+    m.addTo(layer); markers[v.id] = m;
+  }
+  $('#top').hidden = !top.length;
+  $('#strip').innerHTML = top.map((v, i) => {
+    const { col, lab, val } = labelFor(v);
+    return `<button class="tc" data-go="${esc(v.id)}"><div class="r"><span class="rk" style="background:${hex[col] || col}">${i + 1}</span><span class="n">${esc(v.name)}</span></div>
+      <div class="l" style="color:${col}">${esc(lab)} · ${Math.round(val)}%</div></button>`;
+  }).join('');
+}
+
+function render() { renderMap(); renderList(); renderFavs(); }
+
+// "Search this area" after the map moves away from what's loaded
+function radiusFromMap() {
+  const b = map.getBounds(), c = map.getCenter();
+  return Math.min(3000, Math.max(400, Math.round(c.distanceTo(b.getNorthEast()) * 0.75)));
+}
+map.on('moveend', () => {
+  if (!lastLoad) return;
+  const c = map.getCenter();
+  const moved = c.distanceTo([lastLoad.lat, lastLoad.lng]) > lastLoad.radius * 0.5;
+  const zoomedOut = radiusFromMap() > lastLoad.radius * 1.6 && lastLoad.radius < 3000;
+  $('#here').hidden = !(moved || zoomedOut) || !$('#maploading').hidden;
+});
+$('#here').addEventListener('click', () => { const c = map.getCenter(); loadArea(c.lat, c.lng, radiusFromMap()); });
+
+async function loadArea(lat, lng, radius, fit) {
+  $('#here').hidden = true; $('#maploading').hidden = false;
+  setStatus('Getting live readings from Google Maps… (about 10–40 seconds)');
+  try {
+    const j = { venues: await apiNearby(lat, lng, radius) };
+    area = absorb(j.venues); searchResults = null; $('#q').value = '';
+    lastLoad = { lat, lng, radius };
+    const n = area.filter((v) => live[v.id]?.live != null).length;
+    setStatus(`${area.length} places · ${n} with live readings · Google Maps, ${clock(Date.now())}`);
+    render();
+    const pts = area.filter((v) => v.lat != null).map((v) => [v.lat, v.lng]);
+    if (fit && pts.length) { map.fitBounds(pts, { padding: [30, 30], maxZoom: 16 }); lastLoad = { lat, lng, radius: Math.max(radius, radiusFromMap()) }; }
+  } catch (e) { setStatus('Could not load this area: ' + e.message); }
+  $('#maploading').hidden = true;
+}
+function setStatus(t) { $('#status').textContent = t; }
+
+async function fetchLive(ids, force) {
+  if (!ids.length) return;
+  try {
+    const j = { live: await apiLive(ids, force) };
+    Object.assign(live, j.live);
+  } catch (e) { for (const id of ids) if (!live[id]) live[id] = { error: e.message }; }
+  render();
+}
+
+async function refreshFavs(force) {
+  const ids = Object.keys(favs);
+  if (!ids.length) return renderFavs();
+  $('#fstatus').textContent = `Updating ${ids.length} favorite${ids.length > 1 ? 's' : ''} from Google Maps…`;
+  await fetchLive(ids, force);
+  favsUpdated = Date.now();
+  renderFavs();
+}
+
+function locate(load) {
+  const go = (lat, lng) => { map.setView([lat, lng], 15); if (load) loadArea(lat, lng, 1500, true); };
+  if (!navigator.geolocation) return go(map.getCenter().lat, map.getCenter().lng);
+  navigator.geolocation.getCurrentPosition((p) => {
+    pos = { lat: +p.coords.latitude.toFixed(5), lng: +p.coords.longitude.toFixed(5) }; store.set('bb_pos', pos);
+    if (meMarker) meMarker.remove();
+    meMarker = L.circleMarker([pos.lat, pos.lng], { radius: 7, color: '#fff', weight: 2, fillColor: '#4da3ff', fillOpacity: 1 }).addTo(map);
+    go(pos.lat, pos.lng);
+  }, () => { const c = map.getCenter(); go(c.lat, c.lng); }, { timeout: 10000, maximumAge: 300000 });
+}
+
+function showTab(t) {
+  tab = t;
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('on', v.id === 'v-' + t));
+  if (t === 'map') setTimeout(() => map.invalidateSize(), 0);
+  if (t === 'favs' && (!favsUpdated || Date.now() - favsUpdated > 10 * 60e3)) refreshFavs();
+}
+
+// ---------- Events ----------
+document.addEventListener('click', (e) => {
+  const f = e.target.closest('[data-fav]'), l = e.target.closest('[data-live]'), g = e.target.closest('[data-go]');
+  if (f) {
+    const id = f.dataset.fav;
+    if (favs[id]) delete favs[id];
+    else { const v = [...area, ...(searchResults || []), ...Object.values(favs)].find((x) => x.id === id); if (v) { const { live: _, ...snap } = v; favs[id] = snap; } }
+    store.set('bb_favs', favs); render();
+    if (markers[id] && f.closest('.leaflet-popup')) markers[id].openPopup();
+  }
+  if (l) { l.textContent = 'Checking…'; fetchLive([l.dataset.live], true); }
+  if (g && markers[g.dataset.go]) { map.flyTo(markers[g.dataset.go].getLatLng(), Math.max(map.getZoom(), 16), { duration: .6 }); markers[g.dataset.go].openPopup(); }
+});
+$('#chips').addEventListener('click', (e) => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  if (c.dataset.f) { filter = c.dataset.f; document.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('on', x === c)); }
+  if (c.dataset.s) { sort = c.dataset.s; document.querySelectorAll('[data-s]').forEach((x) => x.classList.toggle('on', x === c)); }
+  render();
+});
+document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+$('#loc').addEventListener('click', () => locate(true));
+$('#sf').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const q = $('#q').value.trim();
+  if (!q) { searchResults = null; return render(); }
+  $('#maploading').hidden = false; setStatus(`Searching Google Maps for “${q}”…`);
+  try {
+    const c = map.getCenter();
+    const j = { venues: await apiSearch(q, c.lat, c.lng) };
+    searchResults = absorb(j.venues);
+    setStatus(`${searchResults.length} result${searchResults.length === 1 ? '' : 's'} for “${q}” · clear the search to go back`);
+    render();
+    const pts = searchResults.filter((v) => v.lat != null).map((v) => [v.lat, v.lng]);
+    if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
+  } catch (err) { setStatus('Search failed: ' + err.message); }
+  $('#maploading').hidden = true;
+});
+// Opening (or returning to) the app refreshes favorites with live readings
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && Object.keys(favs).length && (!favsUpdated || Date.now() - favsUpdated > 5 * 60e3)) refreshFavs();
+});
+setInterval(() => { if (!document.hidden && Object.keys(favs).length) refreshFavs(); }, 10 * 60e3);
+
+// ---------- Settings / token ----------
+function openSheet(msg) { $('#tok').value = TOKEN; $('#tmsg').textContent = msg || ''; $('#tmsg').style.color = 'var(--mute)'; $('#sheet').hidden = false; }
+$('#gear').addEventListener('click', () => openSheet(TOKEN ? 'Connected. Paste a new token to change it.' : ''));
+$('#tclose').addEventListener('click', () => { $('#sheet').hidden = true; });
+$('#tdemo').addEventListener('click', () => { DEMO = true; $('#demo').hidden = false; $('#sheet').hidden = true; locate(true); });
+$('#tsave').addEventListener('click', async () => {
+  const t = $('#tok').value.trim();
+  const m = $('#tmsg');
+  if (!t) { m.textContent = 'Paste your token first.'; return; }
+  m.style.color = 'var(--mute)'; m.textContent = 'Checking with Apify…';
+  try {
+    const r = await fetch('https://api.apify.com/v2/users/me', { headers: { Authorization: `Bearer ${t}` } });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error?.message || 'Token not accepted');
+    TOKEN = t; DEMO = false; store.set('bb_token', t);
+    m.style.color = 'var(--q)'; m.textContent = `Connected to ${j.data?.username || 'your account'}.`;
+    $('#demo').hidden = true;
+    setTimeout(() => { $('#sheet').hidden = true; refreshFavs(true); locate(true); }, 700);
+  } catch (e) { m.style.color = 'var(--p)'; m.textContent = e.message; }
+});
+
+render();
+if (TOKEN) { refreshFavs(); locate(true); }
+else { map.setView(pos ? [pos.lat, pos.lng] : [32.7157, -117.1611], 15); openSheet(); }
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
