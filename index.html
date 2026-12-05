@@ -200,6 +200,7 @@ const store = {
 
 let tab = 'map', filter = 'ALL', sort = 'busy';
 let area = [], searchResults = null;          // venues currently loaded
+let syncNote = '';
 let favs = store.get('bb_favs', {});          // id -> venue snapshot
 const live = {};                               // id -> live reading
 let pos = store.get('bb_pos', null);
@@ -382,7 +383,7 @@ function renderFavs() {
     : `<div class="empty"><strong>No favorites yet</strong>Tap the star on any place. Every time you open the app, your favorites update with Google’s live busyness.</div>`;
   const n = Object.keys(favs).length;
   $('#favall').hidden = !n;
-  $('#fstatus').textContent = n ? `${n} favorite${n > 1 ? 's' : ''} · live from Google Maps${favsUpdated ? ' · updated ' + clock(favsUpdated) : ''}` : '';
+  $('#fstatus').textContent = n ? `${n} favorite${n > 1 ? 's' : ''}${favsUpdated ? ' · updated ' + clock(favsUpdated) : ''}${syncNote ? ' · ' + syncNote : ''}` : (syncNote === 'synced' ? 'Synced across your devices' : '');
   const hot = Object.values(favs).filter((v) => (live[v.id]?.live ?? 0) >= 70).length;
   $('#fbadge').hidden = !hot; $('#fbadge').textContent = hot;
 }
@@ -593,7 +594,7 @@ async function lookupOsm(id, makeFav) {
     }
     absorb([v]);
     if (!area.some((x) => x.id === v.id)) area = [...area, v];
-    if (makeFav) { const { live: _, ...snap } = v; favs[v.id] = snap; store.set('bb_favs', favs); }
+    if (makeFav) { const { live: _, ...snap } = v; favs[v.id] = snap; saveFavs(); }
     render();
     const L0 = live[v.id];
     toast(`${v.name}: ${L0?.text || (L0?.noData ? 'no busyness data on Google' : 'no live reading right now')}${L0?.live != null ? ' · ' + L0.live + '%' : ''}${makeFav ? ' · added to Favorites ★' : ''}`);
@@ -625,15 +626,65 @@ async function fetchLive(ids, force) {
   render();
 }
 
+// ---------- Sync favorites across devices (stored privately in your Apify account) ----------
+let favsStamp = store.get('bb_favs_t', 0);       // when this device's list last changed
+let storeId = store.get('bb_store', '');
+let pushT;
+async function apifyStore() {
+  if (storeId) return storeId;
+  const r = await fetch('https://api.apify.com/v2/key-value-stores?name=busybar', { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}` } });
+  if (!r.ok) throw new Error('sync store ' + r.status);
+  storeId = (await r.json()).data.id; store.set('bb_store', storeId);
+  return storeId;
+}
+const recUrl = (id) => `https://api.apify.com/v2/key-value-stores/${id}/records/favorites`;
+function saveFavs() {
+  favsStamp = Date.now();
+  store.set('bb_favs', favs); store.set('bb_favs_t', favsStamp);
+  if (!TOKEN || DEMO) return;
+  clearTimeout(pushT); pushT = setTimeout(pushFavs, 400);
+}
+async function pushFavs() {
+  try {
+    const id = await apifyStore();
+    const r = await fetch(recUrl(id), { method: 'PUT', headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ favs, updated: favsStamp }) });
+    if (r.ok) { store.set('bb_synced', true); syncNote = 'synced'; } else syncNote = 'sync failed';
+  } catch { syncNote = 'offline · will sync later'; }
+  renderFavs();
+}
+async function pullFavs() {
+  if (!TOKEN || DEMO) return;
+  try {
+    const id = await apifyStore();
+    const r = await fetch(recUrl(id), { headers: { Authorization: `Bearer ${TOKEN}` }, cache: 'no-store' });
+    if (r.status === 404) { if (Object.keys(favs).length) await pushFavs(); else store.set('bb_synced', true); return; }
+    if (!r.ok) throw new Error();
+    const remote = await r.json();
+    if (!store.get('bb_synced', false)) {
+      // first time on this device: combine both lists so nothing is lost
+      favs = { ...(remote.favs || {}), ...favs };
+      favsStamp = Date.now(); store.set('bb_favs', favs); store.set('bb_favs_t', favsStamp);
+      await pushFavs();
+    } else if ((remote.updated || 0) > favsStamp) {
+      favs = remote.favs || {}; favsStamp = remote.updated;
+      store.set('bb_favs', favs); store.set('bb_favs_t', favsStamp);
+    } else if ((remote.updated || 0) < favsStamp) await pushFavs();
+    syncNote = 'synced';
+  } catch { syncNote = 'offline · will sync later'; }
+  render();
+}
+
 let favBusy = false;
 async function refreshFavs(force) {
-  const ids = Object.keys(favs);
-  if (!ids.length) return renderFavs();
   if (favBusy) return;
   favBusy = true;
+  await pullFavs();
+  if (!Object.keys(favs).length) { favBusy = false; return renderFavs(); }
   $('#favall').disabled = true; $('#favall span').textContent = 'Updating…';
-  $('#fstatus').textContent = `Updating ${ids.length} favorite${ids.length > 1 ? 's' : ''} from Google Maps…`;
-  try { await fetchLive(ids, force); favsUpdated = Date.now(); }
+  const nf = Object.keys(favs).length;
+  $('#fstatus').textContent = `Updating ${nf} favorite${nf > 1 ? 's' : ''} from Google Maps…`;
+  try { await fetchLive(Object.keys(favs), force); favsUpdated = Date.now(); }
   finally { favBusy = false; $('#favall').disabled = false; $('#favall span').textContent = 'Update all'; renderFavs(); }
 }
 $('#favall').addEventListener('click', () => refreshFavs(true));
@@ -667,7 +718,7 @@ document.addEventListener('click', (e) => {
     const id = f.dataset.fav;
     if (favs[id]) delete favs[id];
     else { const v = [...area, ...(searchResults || []), ...Object.values(favs)].find((x) => x.id === id); if (v) { const { live: _, ...snap } = v; favs[id] = snap; } }
-    store.set('bb_favs', favs); render();
+    saveFavs(); render();
     if (markers[id] && f.closest('.leaflet-popup')) markers[id].openPopup();
   }
   if (l) { l.textContent = 'Checking…'; fetchLive([l.dataset.live], true); }
@@ -725,6 +776,7 @@ $('#tsave').addEventListener('click', async () => {
     const r = await fetch('https://api.apify.com/v2/users/me', { headers: { Authorization: `Bearer ${t}` } });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error?.message || 'Token not accepted');
+    if (t !== TOKEN) { storeId = ''; store.set('bb_store', ''); store.set('bb_synced', false); }
     TOKEN = t; DEMO = false; store.set('bb_token', t);
     m.style.color = 'var(--q)'; m.textContent = `Connected to ${j.data?.username || 'your account'}.`;
     $('#demo').hidden = true;
