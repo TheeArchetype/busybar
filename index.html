@@ -143,14 +143,24 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
 </style>
 <section class="view scrollv" id="v-list"><div class="inner"><div class="status" id="status"></div><div id="list"></div></div></section>
 <style>
-.favbar{display:flex;align-items:center;gap:10px;margin-bottom:12px}
-.favbar .status{flex:1;margin:0}
-#favall{flex:none;height:44px;padding:0 16px;border-radius:12px;border:0;background:var(--accent);color:#14101c;font-weight:700;font-size:14px;cursor:pointer;display:flex;align-items:center;gap:6px}
-#favall:disabled{opacity:.55;cursor:default}
+.favbar{margin-bottom:12px}
+.favbar .status{margin:0 0 10px}
+.favctl{display:flex;gap:8px}
+#selall{flex:none;height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:transparent;cursor:pointer;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+#favall{flex:1;height:44px;padding:0 14px;border-radius:12px;border:0;background:var(--accent);color:#14101c;font-weight:700;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px}
+#favall:disabled{opacity:.45;cursor:default}
+.pick{flex:none;width:44px;height:44px;margin:-8px 0 0 -8px;display:grid;place-items:center;background:none;border:0;cursor:pointer}
+.chk{width:22px;height:22px;border-radius:6px;border:2px solid var(--mute);display:grid;place-items:center}
+.chk.on{background:var(--accent);border-color:var(--accent)}
+.chk.on::after{content:"";width:6px;height:11px;border:solid #14101c;border-width:0 3px 3px 0;transform:translateY(-1px) rotate(45deg)}
+.card.sel{border-color:var(--accent)}
 </style>
 <section class="view scrollv" id="v-favs"><div class="inner">
   <div class="favbar"><div class="status" id="fstatus"></div>
-    <button id="favall" type="button" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span>Update all</span></button></div>
+    <div class="favctl" id="favctl" hidden>
+      <button id="selall" type="button"><span class="chk" id="selbox"></span><span id="seltxt">Select all</span></button>
+      <button id="favall" type="button" disabled><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span>Select places to update</span></button>
+    </div></div>
   <div id="flist"></div></div></section>
 
 <!-- SETTINGS -->
@@ -201,7 +211,10 @@ const store = {
 let tab = 'map', filter = 'ALL', sort = 'busy';
 let area = [], searchResults = null;          // venues currently loaded
 let syncNote = '';
-let favs = store.get('bb_favs', {});          // id -> venue snapshot
+let favs = store.get('bb_favs', {});
+let favBusy = false;
+const sel = new Set(store.get('bb_sel', []));
+const saveSel = () => store.set('bb_sel', [...sel].filter((id) => favs[id]));          // id -> venue snapshot
 const live = {};                               // id -> live reading
 let pos = store.get('bb_pos', null);
 let lastLoad = null;                           // {lat,lng,radius}
@@ -337,25 +350,28 @@ function demoNearby(lat, lng) {
 function labelFor(v) {
   const L = live[v.id], val = busy(v), [lab0, col] = level(val);
   const isLive = L?.live != null || !!L?.text;
-  const lab = !L ? 'Checking…' : L.error ? 'Couldn’t load' : isLive && L.text ? L.text
+  const lab = !L ? 'Not checked yet' : L.error ? 'Couldn’t load' : isLive && L.text ? L.text
     : L.noData ? 'No busyness data' : val != null ? 'Usually ' + lab0.toLowerCase() : lab0;
   return { L, val, col, lab, isLive };
 }
 
 // ---------- Cards (list + favorites) ----------
-function card(v) {
+function card(v, pickable) {
   const { L, val, col, lab, isLive } = labelFor(v);
+  const isSel = pickable && sel.has(v.id);
+  const pick = pickable ? `<button class="pick" data-pick="${esc(v.id)}" aria-label="Select ${esc(v.name)}" aria-pressed="${isSel}"><span class="chk${isSel ? ' on' : ''}"></span></button>` : '';
+  const when = L?.checked ? ` · ${clock(L.checked)}` : '';
   const fav = !!favs[v.id], usual = typical(v);
-  const src = !L ? '' : L.error ? esc(L.error) : isLive ? `<b class="dot"></b>Live from Google${usual != null ? ` · usually ${usual}%` : ''}`
-    : L.noData ? 'Google shows none for this place' : 'No live reading right now';
+  const src = !L ? '' : L.error ? esc(L.error) : isLive ? `<b class="dot"></b>Live${usual != null ? ` · usually ${usual}%` : ''}${when}`
+    : L.noData ? 'Google shows none for this place' : 'No live reading' + when;
   const raw = L?.dayRaw || [];
   const spark = raw.length ? `<div class="spark" aria-hidden="true">${raw.map((x, i) =>
     `<span class="${i === nowI() ? 'now' : ''}" style="height:${Math.max(4, x)}%"></span>`).join('')}</div>
     <div class="hours"><span>6a</span><span>12p</span><span>6p</span><span>12a</span><span>5a</span></div>` : '';
   const stars = v.rating ? `★ ${v.rating}${v.reviews ? ` (${v.reviews.toLocaleString()})` : ''}` : '';
   const price = v.price ? (typeof v.price === 'number' ? '$'.repeat(v.price) : v.price) : '';
-  return `<article class="card">
-    <div class="top"><div class="t">
+  return `<article class="card${isSel ? ' sel' : ''}">
+    <div class="top">${pick}<div class="t">
       <div class="name">${esc(v.name)}</div>
       <div class="meta">${esc([v.category || (v.type === 'BAR' ? 'Bar' : 'Restaurant'), stars, price].filter(Boolean).join(' · '))}</div>
       <div class="meta">${esc(v.address)}</div></div>
@@ -379,11 +395,18 @@ function renderList() {
 function renderFavs() {
   let items = Object.values(favs);
   if (filter !== 'ALL') items = items.filter((v) => v.type === filter);
-  $('#flist').innerHTML = items.length ? sorted(items).map(card).join('')
-    : `<div class="empty"><strong>No favorites yet</strong>Tap the star on any place. Every time you open the app, your favorites update with Google’s live busyness.</div>`;
-  const n = Object.keys(favs).length;
-  $('#favall').hidden = !n;
-  $('#fstatus').textContent = n ? `${n} favorite${n > 1 ? 's' : ''}${favsUpdated ? ' · updated ' + clock(favsUpdated) : ''}${syncNote ? ' · ' + syncNote : ''}` : (syncNote === 'synced' ? 'Synced across your devices' : '');
+  for (const id of [...sel]) if (!favs[id]) sel.delete(id);
+  $('#flist').innerHTML = items.length ? sorted(items).map((v) => card(v, true)).join('')
+    : `<div class="empty"><strong>No favorites yet</strong>Tap the star on any place, or tap a dot on the map and choose ☆ Favorite.</div>`;
+  const n = Object.keys(favs).length, k = sel.size;
+  $('#favctl').hidden = !n;
+  const all = n && k === n;
+  $('#selbox').classList.toggle('on', !!all); $('#seltxt').textContent = all ? 'Clear' : 'Select all';
+  if (!favBusy) {
+    $('#favall').disabled = !k;
+    $('#favall span').textContent = k ? `Update ${k} · about ${Math.max(1, Math.round(k * 0.35))}¢` : 'Select places to update';
+  }
+  $('#fstatus').textContent = n ? `${n} favorite${n > 1 ? 's' : ''}${favsUpdated ? ' · last update ' + clock(favsUpdated) : ''}${syncNote ? ' · ' + syncNote : ''}` : (syncNote === 'synced' ? 'Synced across your devices' : '');
   const hot = Object.values(favs).filter((v) => (live[v.id]?.live ?? 0) >= 70).length;
   $('#fbadge').hidden = !hot; $('#fbadge').textContent = hot;
 }
@@ -675,19 +698,24 @@ async function pullFavs() {
   render();
 }
 
-let favBusy = false;
-async function refreshFavs(force) {
+async function updateSelected() {
   if (favBusy) return;
+  const ids = [...sel].filter((id) => favs[id]);
+  if (!ids.length) return;
   favBusy = true;
-  await pullFavs();
-  if (!Object.keys(favs).length) { favBusy = false; return renderFavs(); }
-  $('#favall').disabled = true; $('#favall span').textContent = 'Updating…';
-  const nf = Object.keys(favs).length;
-  $('#fstatus').textContent = `Updating ${nf} favorite${nf > 1 ? 's' : ''} from Google Maps…`;
-  try { await fetchLive(Object.keys(favs), force); favsUpdated = Date.now(); }
-  finally { favBusy = false; $('#favall').disabled = false; $('#favall span').textContent = 'Update all'; renderFavs(); }
+  $('#favall').disabled = true; $('#favall span').textContent = `Updating ${ids.length}…`;
+  $('#fstatus').textContent = `Getting live readings for ${ids.length} place${ids.length > 1 ? 's' : ''} from Google Maps…`;
+  try { await fetchLive(ids, true); favsUpdated = Date.now(); }
+  finally { favBusy = false; renderFavs(); }
 }
-$('#favall').addEventListener('click', () => refreshFavs(true));
+$('#favall').addEventListener('click', updateSelected);
+$('#selall').addEventListener('click', () => {
+  const ids = Object.keys(favs);
+  if (sel.size === ids.length) sel.clear(); else ids.forEach((id) => sel.add(id));
+  saveSel(); renderFavs();
+});
+// Show the last readings saved on this phone (no charge)
+function showSavedReadings() { for (const id of Object.keys(favs)) if (!live[id] && placeCache[id]?.v?.live) live[id] = placeCache[id].v.live; }
 
 function locate(load) {
   const go = (lat, lng) => { map.setView([lat, lng], 15); };
@@ -705,11 +733,13 @@ function showTab(t) {
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('on', v.id === 'v-' + t));
   if (t === 'map') setTimeout(() => map.invalidateSize(), 0);
-  if (t === 'favs' && (!favsUpdated || Date.now() - favsUpdated > 10 * 60e3)) refreshFavs();
+  if (t === 'favs') { showSavedReadings(); renderFavs(); pullFavs().then(() => { showSavedReadings(); renderFavs(); }); }
 }
 
 // ---------- Events ----------
 document.addEventListener('click', (e) => {
+  const pk = e.target.closest('[data-pick]');
+  if (pk) { const id = pk.dataset.pick; sel.has(id) ? sel.delete(id) : sel.add(id); saveSel(); return renderFavs(); }
   const of = e.target.closest('[data-osm-fav]'), oc = e.target.closest('[data-osm-check]');
   if (of) return lookupOsm(of.dataset.osmFav, true);
   if (oc) return lookupOsm(oc.dataset.osmCheck, false);
@@ -758,9 +788,8 @@ $('#sf').addEventListener('submit', async (e) => {
 });
 // Opening (or returning to) the app refreshes favorites with live readings
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && Object.keys(favs).length && (!favsUpdated || Date.now() - favsUpdated > 5 * 60e3)) refreshFavs();
+  if (!document.hidden) pullFavs(); // keeps the favorites list in sync (free); readings update only when you tap Update
 });
-setInterval(() => { if (!document.hidden && Object.keys(favs).length) refreshFavs(); }, 10 * 60e3);
 
 // ---------- Settings / token ----------
 function openSheet(msg) { $('#tok').value = TOKEN; $('#tmsg').textContent = msg || ''; $('#tmsg').style.color = 'var(--mute)'; $('#sheet').hidden = false; }
@@ -780,12 +809,13 @@ $('#tsave').addEventListener('click', async () => {
     TOKEN = t; DEMO = false; store.set('bb_token', t);
     m.style.color = 'var(--q)'; m.textContent = `Connected to ${j.data?.username || 'your account'}.`;
     $('#demo').hidden = true;
-    setTimeout(() => { $('#sheet').hidden = true; refreshFavs(true); locate(); }, 700);
+    setTimeout(() => { $('#sheet').hidden = true; pullFavs(); locate(); }, 700);
   } catch (e) { m.style.color = 'var(--p)'; m.textContent = e.message; }
 });
 
 render();
-if (TOKEN) { refreshFavs(); if (!restoreLast()) locate(); }
+showSavedReadings();
+if (TOKEN) { pullFavs(); if (!restoreLast()) locate(); }
 else { map.setView(pos ? [pos.lat, pos.lng] : [32.7157, -117.1611], 15); openSheet(); }
 setTimeout(loadOsm, 800);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
