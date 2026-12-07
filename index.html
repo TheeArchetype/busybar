@@ -91,7 +91,8 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
 #boxbar .seg button{width:34px;height:30px;border-radius:99px;border:0;background:transparent;cursor:pointer;font-size:13px;color:var(--mute)}
 #boxbar .seg button.on{background:var(--ink);color:var(--bg);font-weight:700}
 #boxbar .run{height:34px;padding:0 14px;border-radius:99px;border:0;background:var(--accent);color:#14101c;font-weight:700;font-size:14px;cursor:pointer;white-space:nowrap}
-#maploading{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:500;padding:9px 16px;border-radius:99px;background:#14101cee;border:1px solid var(--line);font-size:13px;white-space:nowrap}
+#maploading{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:650;padding:4px 4px 4px 14px;border-radius:99px;background:#14101cee;border:1px solid var(--accent);font-size:13px;white-space:nowrap;display:flex;align-items:center;gap:8px}
+#mlstop{height:32px;padding:0 12px;border-radius:99px;border:0;background:var(--line);font-size:13px;font-weight:600;cursor:pointer}
 #top{position:absolute;left:0;right:0;bottom:0;z-index:500;padding:10px 0 12px;background:linear-gradient(transparent,#14101cf2 30%)}
 #top h2{margin:0 16px 6px;font-size:13px;font-weight:600;color:var(--mute)}
 .strip{display:flex;gap:10px;overflow-x:auto;padding:0 16px;scroll-snap-type:x mandatory;scrollbar-width:none}
@@ -109,7 +110,7 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
     <div class="seg" id="maxseg" aria-label="Places to check"><button data-max="10">10</button><button data-max="20" class="on">20</button><button data-max="40">40</button></div>
     <button class="run" id="boxgo" type="button">Search</button><button class="x" id="boxx" type="button" aria-label="Cancel">✕</button>
   </div>
-  <div id="maploading" hidden>Getting live readings…</div>
+  <div id="maploading" hidden><span id="mltxt">Getting live readings…</span> <button id="mlstop" type="button">Stop</button></div>
   <div id="toast" hidden></div>
   <div id="zoomhint" hidden>Zoom in to tap any bar or restaurant</div>
   <div id="top" hidden><h2>Busiest right now</h2><div class="strip" id="strip"></div></div>
@@ -253,16 +254,41 @@ const saveCache = () => {
   store.set('bb_cache', keep);
 };
 
-async function runActor(input) {
-  const r = await fetch(`https://api.apify.com/v2/acts/${ACTOR}/run-sync-get-dataset-items?timeout=120`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ language: 'en', scrapePlaceDetailPage: true, maxReviews: 0, maxImages: 0, maxQuestions: 0, ...input }),
-  });
-  const j = await r.json().catch(() => null);
-  if (r.status === 401) throw new Error('Apify token not accepted — check it in Settings');
-  if (!r.ok || !Array.isArray(j)) throw new Error(j?.error?.message || `Apify error ${r.status}`);
-  return j.filter((p) => p.placeId && !p.permanentlyClosed);
+// Runs Apify in the background and reads results as they arrive, so a slow run
+// never leaves you with nothing. Stops the run (and the charges) once it has enough.
+let currentRun = null;   // { stop() } while a run is going
+const api = (path, opt = {}) => fetch('https://api.apify.com/v2' + path, { ...opt, headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json', ...(opt.headers || {}) } });
+const NOT_FOOD = /coffee|caf[eé]\b|tea house|bakery|donut|ice cream|dessert|juice|groom|salon|barber|spa\b|gym|store|shop|market|hotel|motel|church|school|bank|clinic|dental|pharmacy|parking/i;
+const FOODISH = /bar|pub|lounge|club|brew|tavern|saloon|taproom|cocktail|wine|restaurant|grill|kitchen|eatery|bistro|diner|steak|sushi|pizz|taco|taquer|bbq|barbecue|cantina|gastropub|food|cuisine/i;
+async function runActor(input, opts = {}) {
+  const { max = 1e9, onPartial, softLimitMs = 75000, hardLimitMs = 150000 } = opts;
+  const start = await api(`/acts/${ACTOR}/runs?timeout=${Math.round(hardLimitMs / 1000) + 30}`, { method: 'POST',
+    body: JSON.stringify({ language: 'en', scrapePlaceDetailPage: true, maxReviews: 0, maxImages: 0, maxQuestions: 0, ...input }) });
+  if (start.status === 401) throw new Error('Apify token not accepted — check it in Settings');
+  const sj = await start.json().catch(() => null);
+  if (!start.ok || !sj?.data?.id) throw new Error(sj?.error?.message || `Apify error ${start.status}`);
+  const runId = sj.data.id, ds = sj.data.defaultDatasetId, t0 = Date.now();
+  let items = [], stopped = false, done = false;
+  const abort = () => api(`/actor-runs/${runId}/abort`, { method: 'POST' }).catch(() => {});
+  currentRun = { stop() { stopped = true; } };
+  const fetchNew = async () => {
+    const r = await api(`/datasets/${ds}/items?clean=1&offset=${items.length}`);
+    if (r.ok) { const add = await r.json(); if (add.length) { items = items.concat(add); onPartial?.(keep(items)); } }
+  };
+  const keep = (arr) => arr.filter((p) => p.placeId && !p.permanentlyClosed);
+  try {
+    while (!done) {
+      await new Promise((res) => setTimeout(res, 2500));
+      const st = await api(`/actor-runs/${runId}`).then((r) => r.json()).catch(() => null);
+      const status = st?.data?.status;
+      await fetchNew().catch(() => {});
+      const elapsed = Date.now() - t0;
+      if (['SUCCEEDED', 'FAILED', 'TIMED-OUT', 'ABORTED'].includes(status)) done = true;
+      else if (stopped || keep(items).length >= max || (elapsed > softLimitMs && items.length) || elapsed > hardLimitMs) { await abort(); done = true; }
+    }
+    await fetchNew().catch(() => {});
+  } finally { currentRun = null; }
+  return keep(items);
 }
 
 const DAYK = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
@@ -286,25 +312,27 @@ function toVenue(p) {
 }
 function remember(list) { for (const v of list) placeCache[v.id] = { t: Date.now(), v }; saveCache(); return list; }
 
-async function apiBox(b, max, terms) {
+async function apiBox(b, max, terms, onPartial) {
   if (DEMO) return demoNearby((b.s + b.n) / 2, (b.w + b.e) / 2).slice(0, max);
   const key = [b.s, b.w, b.n, b.e].map((x) => x.toFixed(4)).join(',') + `|${max}|${terms}`;
   const hit = areaCache[key];
   if (hit && Date.now() - hit.t < TTL && hit.ids.every((id) => placeCache[id])) return hit.ids.map((id) => placeCache[id].v);
+  const clean = (raw) => { const seen = new Set();
+    return raw.filter((p) => !seen.has(p.placeId) && seen.add(p.placeId))
+      .filter((p) => FOODISH.test(p.categoryName || '') || !NOT_FOOD.test(p.categoryName || '')).map(toVenue); };
   const raw = await runActor({
     searchStringsArray: terms,
     customGeolocation: { type: 'Polygon', coordinates: [[[b.w, b.s], [b.e, b.s], [b.e, b.n], [b.w, b.n], [b.w, b.s]]] },
     maxCrawledPlacesPerSearch: Math.ceil(max / terms.length),
-  });
-  const seen = new Set();
-  const list = remember(raw.filter((p) => !seen.has(p.placeId) && seen.add(p.placeId)).map(toVenue));
+  }, { max, onPartial: onPartial && ((r) => onPartial(clean(r))) });
+  const list = remember(clean(raw));
   areaCache[key] = { t: Date.now(), ids: list.map((v) => v.id) };
   return list;
 }
 async function apiSearch(q, lat, lng) {
   if (DEMO) return demoNearby(lat, lng).filter((v) => v.name.toLowerCase().includes(q.toLowerCase()));
-  return remember((await runActor({ searchStringsArray: [q.slice(0, 100)], maxCrawledPlacesPerSearch: 10,
-    customGeolocation: { type: 'Point', coordinates: [lng, lat], radiusKm: 25 } })).map(toVenue));
+  return remember((await runActor({ searchStringsArray: [q.slice(0, 100)], maxCrawledPlacesPerSearch: 8,
+    customGeolocation: { type: 'Point', coordinates: [lng, lat], radiusKm: 25 } }, { max: 8, softLimitMs: 45000 })).map(toVenue));
 }
 async function apiLive(ids, force) {
   const out = {}, stale = [];
@@ -315,7 +343,7 @@ async function apiLive(ids, force) {
   if (stale.length) {
     if (DEMO) stale.forEach((id) => { out[id] = demoLive(id); });
     else {
-      for (const v of remember((await runActor({ placeIds: stale })).map(toVenue))) out[v.id] = v.live;
+      for (const v of remember((await runActor({ placeIds: stale }, { max: stale.length })).map(toVenue))) out[v.id] = v.live;
       for (const id of stale) if (!out[id]) out[id] = { error: 'Not returned by Google Maps' };
     }
   }
@@ -404,7 +432,7 @@ function renderFavs() {
   $('#selbox').classList.toggle('on', !!all); $('#seltxt').textContent = all ? 'Clear' : 'Select all';
   if (!favBusy) {
     $('#favall').disabled = !k;
-    $('#favall span').textContent = k ? `Update ${k} · about ${Math.max(1, Math.round(k * 0.35))}¢` : 'Select places to update';
+    $('#favall span').textContent = k ? `Update ${k} · about ${Math.max(1, Math.round(k * 0.5))}¢` : 'Select places to update';
   }
   $('#fstatus').textContent = n ? `${n} favorite${n > 1 ? 's' : ''}${favsUpdated ? ' · last update ' + clock(favsUpdated) : ''}${syncNote ? ' · ' + syncNote : ''}` : (syncNote === 'synced' ? 'Synced across your devices' : '');
   const hot = Object.values(favs).filter((v) => (live[v.id]?.live ?? 0) >= 70).length;
@@ -509,7 +537,7 @@ mapEl.addEventListener('pointerup', (e) => {
 }, true);
 function terms() { return filter === 'BAR' ? ['bars'] : filter === 'RESTAURANT' ? ['restaurants'] : ['bars', 'restaurants']; }
 function updateBoxBtn() {
-  const cents = Math.max(1, Math.round(boxMax * 0.35));
+  const cents = Math.max(1, Math.round(boxMax * 0.5));
   $('#boxgo').textContent = `Search · ${cents}¢`;
 }
 $('#maxseg').addEventListener('click', (e) => {
@@ -521,6 +549,7 @@ $('#maxseg').addEventListener('click', (e) => {
 $('#drawbtn').addEventListener('click', startDraw);
 $('#drawcancel').addEventListener('click', () => endDraw(false));
 $('#boxx').addEventListener('click', () => endDraw(false));
+$('#mlstop').addEventListener('click', () => { currentRun?.stop(); $('#mltxt').textContent = 'Stopping…'; });
 $('#boxgo').addEventListener('click', () => {
   const bb = box.getBounds();
   const b = { s: bb.getSouth(), w: bb.getWest(), n: bb.getNorth(), e: bb.getEast() };
@@ -529,10 +558,13 @@ $('#boxgo').addEventListener('click', () => {
 });
 
 async function loadArea(b) {
-  $('#maploading').hidden = false; $('#drawbtn').hidden = true;
-  setStatus('Getting live readings from Google Maps… (about 10–40 seconds)');
+  $('#maploading').hidden = false; $('#drawbtn').hidden = true; $('#mltxt').textContent = 'Searching Google Maps…';
+  setStatus('Getting live readings from Google Maps…');
   try {
-    const list = await apiBox(b, boxMax, terms());
+    const list = await apiBox(b, boxMax, terms(), (partial) => {
+      $('#mltxt').textContent = `Found ${partial.length} of up to ${boxMax}…`;
+      area = absorb(partial); searchResults = null; render();
+    });
     area = absorb(list); searchResults = null; $('#q').value = '';
     store.set('bb_last', { ids: area.map((v) => v.id), t: Date.now(), b });
     const n = area.filter((v) => live[v.id]?.live != null).length;
@@ -610,7 +642,7 @@ async function lookupOsm(id, makeFav) {
     if (DEMO) v = { ...demoNearby(o.lat, o.lng)[0], id: 'demo_0', name: o.name, lat: o.lat, lng: o.lng };
     else {
       const res = (await runActor({ searchStringsArray: [o.name], maxCrawledPlacesPerSearch: 3,
-        customGeolocation: { type: 'Point', coordinates: [o.lng, o.lat], radiusKm: 0.5 } })).map(toVenue);
+        customGeolocation: { type: 'Point', coordinates: [o.lng, o.lat], radiusKm: 0.5 } }, { max: 3, softLimitMs: 40000 })).map(toVenue);
       v = res.filter((x) => x.lat != null).sort((a, b) => map.distance([a.lat, a.lng], [o.lat, o.lng]) - map.distance([b.lat, b.lng], [o.lat, o.lng]))[0];
       if (!v || map.distance([v.lat, v.lng], [o.lat, o.lng]) > 250) throw new Error(`Couldn’t find ${o.name} on Google Maps`);
       remember([v]);
