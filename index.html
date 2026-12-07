@@ -183,6 +183,7 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
   <div id="tmsg"></div>
   <div class="row"><button class="pri" id="tsave" type="button">Save &amp; connect</button></div>
   <div class="row"><button id="tdemo" type="button">Try demo data</button><button id="tclose" type="button">Close</button></div>
+  <p style="margin:12px 0 0;font-size:12px;text-align:center">App version 2026-12-07c</p>
 </div></div>
 
 <!-- NAV -->
@@ -850,7 +851,7 @@ showSavedReadings();
 if (TOKEN) { pullFavs(); if (!restoreLast()) locate(); }
 else { map.setView(pos ? [pos.lat, pos.lng] : [32.7157, -117.1611], 15); openSheet(); }
 setTimeout(loadOsm, 800);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
 }
 </script>
 </body>
