@@ -155,13 +155,21 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
 .chk.on{background:var(--accent);border-color:var(--accent)}
 .chk.on::after{content:"";width:6px;height:11px;border:solid #14101c;border-width:0 3px 3px 0;transform:translateY(-1px) rotate(45deg)}
 .card.sel{border-color:var(--accent)}
+.fsort{display:flex;align-items:center;gap:6px;margin-top:10px;font-size:13px;color:var(--mute)}
+.fsort button{height:34px;padding:0 12px;border-radius:99px;border:1px solid var(--line);background:transparent;cursor:pointer;font-size:13px;color:var(--mute)}
+.fsort button.on{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+.divider{font-size:12px;font-weight:600;color:var(--accent);margin:4px 2px 8px;display:flex;align-items:center;gap:8px}
+.divider::after{content:"";flex:1;height:1px;background:var(--line)}
+.divider.rest{color:var(--mute)}
 </style>
 <section class="view scrollv" id="v-favs"><div class="inner">
   <div class="favbar"><div class="status" id="fstatus"></div>
     <div class="favctl" id="favctl" hidden>
       <button id="selall" type="button"><span class="chk" id="selbox"></span><span id="seltxt">Select all</span></button>
       <button id="favall" type="button" disabled><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span>Select places to update</span></button>
-    </div></div>
+    </div>
+    <div class="fsort" id="fsort" hidden>Sort <button data-fs="az">A–Z</button><button data-fs="busy">Busiest</button><button data-fs="quiet">Quietest</button></div>
+  </div>
   <div id="flist"></div></div></section>
 
 <!-- SETTINGS -->
@@ -183,7 +191,7 @@ h1 small{font-size:12px;font-weight:600;color:var(--bg);background:var(--m);padd
   <div id="tmsg"></div>
   <div class="row"><button class="pri" id="tsave" type="button">Save &amp; connect</button></div>
   <div class="row"><button id="tdemo" type="button">Try demo data</button><button id="tclose" type="button">Close</button></div>
-  <p style="margin:12px 0 0;font-size:12px;text-align:center">App version 2026-12-07c</p>
+  <p style="margin:12px 0 0;font-size:12px;text-align:center">App version 2026-12-09</p>
 </div></div>
 
 <!-- NAV -->
@@ -215,6 +223,8 @@ let area = [], searchResults = null;          // venues currently loaded
 let syncNote = '';
 let favs = store.get('bb_favs', {});
 let favBusy = false;
+let favSort = store.get('bb_fsort', 'az');
+let justUpdated = [];   // ids from the most recent update, shown at the top
 const sel = new Set(store.get('bb_sel', []));
 const saveSel = () => store.set('bb_sel', [...sel].filter((id) => favs[id]));          // id -> venue snapshot
 const live = {};                               // id -> live reading
@@ -425,8 +435,20 @@ function renderFavs() {
   let items = Object.values(favs);
   if (filter !== 'ALL') items = items.filter((v) => v.type === filter);
   for (const id of [...sel]) if (!favs[id]) sel.delete(id);
-  $('#flist').innerHTML = items.length ? sorted(items).map((v) => card(v, true)).join('')
-    : `<div class="empty"><strong>No favorites yet</strong>Tap the star on any place, or tap a dot on the map and choose ☆ Favorite.</div>`;
+  const order = (arr) => [...arr].sort(favSort === 'az'
+    ? (a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' })
+    : favSort === 'busy' ? (a, b) => (busy(b) ?? -1) - (busy(a) ?? -1) : (a, b) => (busy(a) ?? 999) - (busy(b) ?? 999));
+  const top = items.filter((v) => justUpdated.includes(v.id)), rest = items.filter((v) => !justUpdated.includes(v.id));
+  // just-updated places: busiest first, so the readings you asked for are right there
+  const topSorted = [...top].sort((a, b) => (busy(b) ?? -1) - (busy(a) ?? -1));
+  $('#flist').innerHTML = !items.length
+    ? `<div class="empty"><strong>No favorites yet</strong>Tap the star on any place, or tap a dot on the map and choose ☆ Favorite.</div>`
+    : top.length
+      ? `<div class="divider">Just updated${favsUpdated ? ' · ' + clock(favsUpdated) : ''}</div>${topSorted.map((v) => card(v, true)).join('')}`
+        + (rest.length ? `<div class="divider rest">Other favorites</div>${order(rest).map((v) => card(v, true)).join('')}` : '')
+      : order(items).map((v) => card(v, true)).join('');
+  $('#fsort').hidden = !items.length;
+  document.querySelectorAll('[data-fs]').forEach((b) => b.classList.toggle('on', b.dataset.fs === favSort));
   const n = Object.keys(favs).length, k = sel.size;
   $('#favctl').hidden = !n;
   const all = n && k === n;
@@ -738,9 +760,13 @@ async function updateSelected() {
   favBusy = true;
   $('#favall').disabled = true; $('#favall span').textContent = `Updating ${ids.length}…`;
   $('#fstatus').textContent = `Getting live readings for ${ids.length} place${ids.length > 1 ? 's' : ''} from Google Maps…`;
-  try { await fetchLive(ids, true); favsUpdated = Date.now(); }
-  finally { favBusy = false; renderFavs(); }
+  try { await fetchLive(ids, true); favsUpdated = Date.now(); justUpdated = ids; }
+  finally { favBusy = false; renderFavs(); $('#v-favs').scrollTo({ top: 0, behavior: 'smooth' }); }
 }
+$('#fsort').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-fs]'); if (!b) return;
+  favSort = b.dataset.fs; store.set('bb_fsort', favSort); renderFavs();
+});
 $('#favall').addEventListener('click', updateSelected);
 $('#selall').addEventListener('click', () => {
   const ids = Object.keys(favs);
@@ -784,7 +810,11 @@ document.addEventListener('click', (e) => {
     saveFavs(); render();
     if (markers[id] && f.closest('.leaflet-popup')) markers[id].openPopup();
   }
-  if (l) { l.textContent = 'Checking…'; fetchLive([l.dataset.live], true); }
+  if (l) {
+    l.textContent = 'Checking…';
+    const id = l.dataset.live, inFavs = tab === 'favs';
+    fetchLive([id], true).then(() => { if (inFavs) { justUpdated = [id]; favsUpdated = Date.now(); renderFavs(); $('#v-favs').scrollTo({ top: 0, behavior: 'smooth' }); } });
+  }
   if (g && markers[g.dataset.go]) { map.flyTo(markers[g.dataset.go].getLatLng(), Math.max(map.getZoom(), 16), { duration: .6 }); markers[g.dataset.go].openPopup(); }
 });
 $('#chips').addEventListener('click', (e) => {

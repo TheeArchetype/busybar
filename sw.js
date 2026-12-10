@@ -1,6 +1,6 @@
 // Always load the newest version of the app (no stale copies), then fall back to the
 // browser's copy only if there's no signal.
-const V = '2026-12-07c';
+const V = '2026-12-09';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {
